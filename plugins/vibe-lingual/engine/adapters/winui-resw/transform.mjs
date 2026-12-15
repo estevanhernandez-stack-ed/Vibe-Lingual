@@ -92,7 +92,7 @@ export function transformWinUiSource(text, relPosix, options) {
   const { registry } = options;
   if (!registry) throw new Error('winui-resw transform: registry is required');
 
-  const sites = scanXamlFileDetailed(relPosix, text);
+  const sites = scanXamlFileDetailed(relPosix, text, { stack: 'winui' });
   const entries = [];
   const staged = [];
   const edits = []; // { start, end, replacement }

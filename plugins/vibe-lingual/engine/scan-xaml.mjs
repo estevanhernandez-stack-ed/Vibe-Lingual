@@ -36,7 +36,7 @@
 
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, relative, sep, basename } from 'node:path';
-import { isUserFacingText, suggestedKey, siteConfidence } from './text-heuristics.mjs';
+import { isUserFacingText, hasLetter, suggestedKey, siteConfidence } from './text-heuristics.mjs';
 
 // ---------------------------------------------------------------------------
 // file discovery
@@ -125,6 +125,11 @@ function kindForProperty(propName) {
 // margin. Letters and commas get them past the generic gates (the RoRoRo
 // dogfood staged two brand font stacks), so they are excluded by name.
 const VALUE_ELEMENTS = new Set([
+  'Boolean', // x:Boolean, x:Double, x:Int32 ...: parsed values ("True", "NaN"), not copy
+  'Double',
+  'Int32',
+  'Int64',
+  'Single',
   'FontFamily',
   'Color',
   'SolidColorBrush',
@@ -168,7 +173,21 @@ function decodeEntities(s) {
 
 const ATTR_RE = /([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)')/g;
 
-export function scanXamlFileDetailed(relPosix, text) {
+// options.stack === 'winui': a display property holds copy by construction, so the
+// JS-shaped gates (ALL_CAPS and path look like identifiers, a 1-2 char token looks
+// like a split fragment) are skipped: any literal with a letter is a site. That is
+// the definition 626's own XAML fence counts. WPF keeps the shared gates.
+// The WinUI gate: a letter, and for element text still not a 1-2 char token ("or"
+// between two inlines is a split fragment, not a label). Attributes have no floor:
+// Content="SP" is a label.
+function isWinUiCopy(value, extra) {
+  if (!hasLetter(value)) return false;
+  const isAttr = extra && extra.siteType === 'attr';
+  return isAttr || /\s/.test(value) || value.length > 2;
+}
+
+export function scanXamlFileDetailed(relPosix, text, options = {}) {
+  const keepLabels = options.stack === 'winui';
   const namespace = basename(relPosix).replace(/\.xaml$/i, '');
   const sites = [];
   const stack = []; // open element names (local name, xmlns prefix stripped)
@@ -191,7 +210,7 @@ export function scanXamlFileDetailed(relPosix, text) {
 
   const makeSite = (kind, raw, atLine, extra) => {
     const value = decodeEntities(raw).trim();
-    if (!isUserFacingText(value, kind)) return null;
+    if (keepLabels ? !isWinUiCopy(value, extra) : !isUserFacingText(value, kind)) return null;
     const site = {
       file: relPosix,
       line: atLine,
@@ -403,8 +422,8 @@ export function scanXamlFileDetailed(relPosix, text) {
 
 // The schema-clean shape scanXaml persists: detailed span/structure fields
 // stripped (the inventory schema is additionalProperties:false by design).
-function scanXamlFile(relPosix, text, sites) {
-  for (const s of scanXamlFileDetailed(relPosix, text)) {
+function scanXamlFile(relPosix, text, sites, options) {
+  for (const s of scanXamlFileDetailed(relPosix, text, options)) {
     sites.push({
       file: s.file,
       line: s.line,
@@ -439,7 +458,7 @@ export function scanXaml(root, detection) {
       parseErrors += 1;
       continue;
     }
-    scanXamlFile(toPosix(relative(root, abs)), text, sites);
+    scanXamlFile(toPosix(relative(root, abs)), text, sites, { stack: detection && detection.app ? detection.app.stack : undefined });
   }
 
   const countsByKind = Object.fromEntries(JS_KINDS.map((k) => [k, 0]));

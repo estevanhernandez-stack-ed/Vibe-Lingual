@@ -110,3 +110,31 @@ describe('scan — dispatch on stack winui', () => {
 });
 
 
+
+// Found by the 626 dry run (L4 item 6): the JS-shaped gates dropped 23 real labels
+// (ALL-CAPS words, two-letter labels, a path placeholder) that 626's fence counts.
+describe('scan — WinUI keeps short and ALL-CAPS labels', () => {
+  const xaml =
+    '<Page><TextBlock Text="MODS" /><Button Content="SP" /><TextBlock>TOOLS</TextBlock>' +
+    '<TextBox PlaceholderText="C:\\...\\common\\YourGame" /><Button Content="Auto-detect" />' +
+    '<TextBlock Text="12" /><TextBlock Text="..." /></Page>';
+
+  test('with stack winui every letter-bearing display literal is a site', () => {
+    const texts = scanXamlFileDetailed('a.xaml', xaml, { stack: 'winui' }).map((s) => s.text);
+    expect(texts).toEqual(['MODS', 'SP', 'TOOLS', 'C:\\...\\common\\YourGame', 'Auto-detect']);
+  });
+
+  test('the WPF scan (no stack option) still drops them', () => {
+    const texts = scanXamlFileDetailed('a.xaml', xaml).map((s) => s.text);
+    expect(texts).not.toContain('MODS');
+    expect(texts).not.toContain('SP');
+  });
+
+});
+
+describe('scan — x:Boolean text is a value, never copy', () => {
+  test.each(['x:Boolean', 'x:Double', 'x:Int32'])('%s', (tag) => {
+    const s = scanXamlFileDetailed('a.xaml', `<Page><Setter><${tag}>True</${tag}></Setter><TextBlock Text="Keep me" /></Page>`, { stack: 'winui' });
+    expect(s.map((x) => x.text)).toEqual(['Keep me']);
+  });
+});
