@@ -95,6 +95,13 @@ const ATTR_KIND = {
   Title: 'xaml-text',
   Caption: 'xaml-text',
   Description: 'xaml-text',
+  // WinUI display properties (KTD-8, 2026-12-15).
+  PrimaryButtonText: 'xaml-text',
+  SecondaryButtonText: 'xaml-text',
+  CloseButtonText: 'xaml-text',
+  OnContent: 'xaml-text',
+  OffContent: 'xaml-text',
+  Label: 'xaml-text',
   ToolTip: 'title',
   'ToolTipService.ToolTip': 'title',
   PlaceholderText: 'placeholder',
@@ -165,6 +172,10 @@ export function scanXamlFileDetailed(relPosix, text) {
   const namespace = basename(relPosix).replace(/\.xaml$/i, '');
   const sites = [];
   const stack = []; // open element names (local name, xmlns prefix stripped)
+  // Parallel to `stack`: each open element's identity ({ uid, automationId }),
+  // so a site can name the element it belongs to (WinUI x:Uid writer).
+  const identityStack = [];
+  let dataTemplateDepth = 0;
   let i = 0;
   let line = 1;
   const n = text.length;
@@ -217,10 +228,20 @@ export function scanXamlFileDetailed(relPosix, text) {
           continue;
         }
         const propKind = enclosing && enclosing.includes('.') ? kindForProperty(enclosing) : null;
+        // Identity: a property element (<Button.Content>) names its owner, the
+        // element one level up; plain element text belongs to the element itself.
+        const isPropElement = !!(enclosing && enclosing.includes('.'));
+        const owner = isPropElement ? stack.length - 2 : stack.length - 1;
+        const ownerIdentity = owner >= 0 ? identityStack[owner] : null;
         const site = makeSite(propKind || 'xaml-text', raw, textLine, {
           siteType: 'text',
           span: { start: textStart, end: lt },
           enclosingElement: enclosing,
+          uid: ownerIdentity ? ownerIdentity.uid : null,
+          automationId: ownerIdentity ? ownerIdentity.automationId : null,
+          inDataTemplate: dataTemplateDepth > 0,
+          elementName: owner >= 0 ? stack[owner] : null,
+          property: isPropElement ? enclosing.split('.').pop() : null,
         });
         // Sole-content candidacy: the text starts exactly where the last opened
         // element's content starts. Confirmed when the very next construct is
@@ -271,7 +292,10 @@ export function scanXamlFileDetailed(relPosix, text) {
         };
       }
       lastOpen = null;
-      if (stack.length) stack.pop();
+      if (stack.length) {
+        if (stack.pop() === 'DataTemplate') dataTemplateDepth -= 1;
+        identityStack.pop();
+      }
       advance(closeEnd);
       continue;
     }
@@ -324,6 +348,15 @@ export function scanXamlFileDetailed(relPosix, text) {
       if (localName === 'Setter' && localAttr === 'Property') setterProperty = attrValue;
     }
 
+    // The element's own identity, shared by every site on its attributes.
+    const uidAttr = attrs.find((a) => /(^|:)Uid$/.test(a.rawName));
+    const idAttr = attrs.find((a) => a.rawName === 'AutomationProperties.AutomationId');
+    const idLiteral = idAttr ? literalAttrValue(idAttr.value) : null;
+    const identity = {
+      uid: uidAttr ? uidAttr.value : null,
+      automationId: idLiteral == null ? null : decodeEntities(idLiteral),
+    };
+
     for (const attr of attrs) {
       let kind = null;
       if (localName === 'Setter') {
@@ -341,11 +374,17 @@ export function scanXamlFileDetailed(relPosix, text) {
         elementName: localName,
         span: attr.span, // raw value incl. any '{}' escape prefix
         escaped: attr.value.startsWith('{}'),
+        uid: identity.uid,
+        automationId: identity.automationId,
+        inDataTemplate: dataTemplateDepth > 0,
+        property: localName === 'Setter' ? setterProperty : attr.rawName,
       });
     }
 
     if (!selfClosing && localName) {
       stack.push(localName);
+      identityStack.push(identity);
+      if (localName === 'DataTemplate') dataTemplateDepth += 1;
       lastOpen = {
         name: localName,
         gtIndex: j === n ? n - 1 : j,
