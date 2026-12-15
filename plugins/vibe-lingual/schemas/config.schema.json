@@ -84,6 +84,28 @@
         "stage": { "type": "string", "enum": ["high", "medium", "low"], "default": "medium" }
       }
     },
+    "winui": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "WinUI stack (winui-resw adapter). Read by `extract` when the matching flag is absent.",
+      "properties": {
+        "uidPolicy": {
+          "type": "string",
+          "enum": ["automationId-first", "generated"],
+          "default": "automationId-first",
+          "description": "How an element without an x:Uid is named: from its AutomationId first, or always generated from its x:Name or first text."
+        },
+        "uidPrefix": {
+          "type": "object",
+          "description": "Per-file Uid prefix overrides, keyed by the XAML path relative to the app root (POSIX).",
+          "additionalProperties": { "type": "string" }
+        },
+        "resw": {
+          "type": "string",
+          "description": "The neutral .resw, relative to the app root. Default: the detected Strings/en-US/Resources.resw."
+        }
+      }
+    },
     "capturedAt": { "type": "string", "description": "ISO timestamp of the first-run capture (or last refresh)." }
   }
 }

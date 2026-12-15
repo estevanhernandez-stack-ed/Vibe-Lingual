@@ -36,7 +36,7 @@
 
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, relative, sep, basename } from 'node:path';
-import { isUserFacingText, suggestedKey, siteConfidence } from './text-heuristics.mjs';
+import { isUserFacingText, hasLetter, suggestedKey, siteConfidence } from './text-heuristics.mjs';
 
 // ---------------------------------------------------------------------------
 // file discovery
@@ -83,6 +83,17 @@ export function listXamlFiles(root) {
 // display-property whitelist → kind
 // ---------------------------------------------------------------------------
 
+// WinUI display properties (KTD-8, 2026-12-15). Added only when the stack is winui, so the
+// WPF inventory stays what it was before the WinUI stack existed.
+const WINUI_ATTR_KIND = {
+  PrimaryButtonText: 'xaml-text',
+  SecondaryButtonText: 'xaml-text',
+  CloseButtonText: 'xaml-text',
+  OnContent: 'xaml-text',
+  OffContent: 'xaml-text',
+  Label: 'xaml-text',
+};
+
 const ATTR_KIND = {
   Text: 'xaml-text',
   Content: 'xaml-text',
@@ -106,11 +117,12 @@ const ATTR_KIND = {
 // For property-element syntax (<Button.Content>text</…>) and Setter Property
 // values: the property name (last dotted segment for property elements) looked
 // up against the same whitelist.
-function kindForProperty(propName) {
+function kindForProperty(propName, winuiStack = false) {
   if (!propName) return null;
-  if (Object.prototype.hasOwnProperty.call(ATTR_KIND, propName)) return ATTR_KIND[propName];
+  const table = winuiStack ? { ...ATTR_KIND, ...WINUI_ATTR_KIND } : ATTR_KIND;
+  if (Object.prototype.hasOwnProperty.call(table, propName)) return table[propName];
   const last = propName.split('.').pop();
-  return Object.prototype.hasOwnProperty.call(ATTR_KIND, last) ? ATTR_KIND[last] : null;
+  return Object.prototype.hasOwnProperty.call(table, last) ? table[last] : null;
 }
 
 // Value-typed elements whose text content is a parsed VALUE, never copy — a
@@ -118,6 +130,11 @@ function kindForProperty(propName) {
 // margin. Letters and commas get them past the generic gates (the RoRoRo
 // dogfood staged two brand font stacks), so they are excluded by name.
 const VALUE_ELEMENTS = new Set([
+  'Boolean', // x:Boolean, x:Double, x:Int32 ...: parsed values ("True", "NaN"), not copy
+  'Double',
+  'Int32',
+  'Int64',
+  'Single',
   'FontFamily',
   'Color',
   'SolidColorBrush',
@@ -161,10 +178,36 @@ function decodeEntities(s) {
 
 const ATTR_RE = /([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)')/g;
 
-export function scanXamlFileDetailed(relPosix, text) {
+// options.stack === 'winui': a display property holds copy by construction, so the
+// JS-shaped gates (ALL_CAPS and path look like identifiers, a 1-2 char token looks
+// like a split fragment) are skipped: any literal with a letter is a site. That is
+// the definition 626's own XAML fence counts. WPF keeps the shared gates.
+// The WinUI gate: a letter, and for element text still not a 1-2 char token ("or"
+// between two inlines is a split fragment, not a label). Attributes have no floor:
+// Content="SP" is a label.
+function isWinUiCopy(value, extra) {
+  if (!hasLetter(value)) return false;
+  const isAttr = extra && extra.siteType === 'attr';
+  return isAttr || /\s/.test(value) || value.length > 2;
+}
+
+// The value XAML hands the control (winui). Text nodes: whitespace runs collapse to one space
+// and the ends trim. Attributes: raw tab/CR/LF each become a space BEFORE entity decoding (XML
+// attribute-value normalization, so &#10; stays a newline), and the ends are kept.
+export function normalizeWinUiValue(raw, siteType) {
+  if (siteType === 'attr') return decodeEntities(raw.replace(/[\t\r\n]/g, ' '));
+  return decodeEntities(raw.replace(/\s+/g, ' ').trim());
+}
+
+export function scanXamlFileDetailed(relPosix, text, options = {}) {
+  const keepLabels = options.stack === 'winui';
   const namespace = basename(relPosix).replace(/\.xaml$/i, '');
   const sites = [];
   const stack = []; // open element names (local name, xmlns prefix stripped)
+  // Parallel to `stack`: each open element's identity ({ uid, automationId }),
+  // so a site can name the element it belongs to (WinUI x:Uid writer).
+  const identityStack = [];
+  let dataTemplateDepth = 0;
   let i = 0;
   let line = 1;
   const n = text.length;
@@ -179,8 +222,8 @@ export function scanXamlFileDetailed(relPosix, text) {
   };
 
   const makeSite = (kind, raw, atLine, extra) => {
-    const value = decodeEntities(raw).trim();
-    if (!isUserFacingText(value, kind)) return null;
+    const value = keepLabels ? normalizeWinUiValue(raw, extra && extra.siteType) : decodeEntities(raw).trim();
+    if (keepLabels ? !isWinUiCopy(value, extra) : !isUserFacingText(value, kind)) return null;
     const site = {
       file: relPosix,
       line: atLine,
@@ -216,11 +259,21 @@ export function scanXamlFileDetailed(relPosix, text) {
           advance(lt);
           continue;
         }
-        const propKind = enclosing && enclosing.includes('.') ? kindForProperty(enclosing) : null;
+        const propKind = enclosing && enclosing.includes('.') ? kindForProperty(enclosing, keepLabels) : null;
+        // Identity: a property element (<Button.Content>) names its owner, the
+        // element one level up; plain element text belongs to the element itself.
+        const isPropElement = !!(enclosing && enclosing.includes('.'));
+        const owner = isPropElement ? stack.length - 2 : stack.length - 1;
+        const ownerIdentity = owner >= 0 ? identityStack[owner] : null;
         const site = makeSite(propKind || 'xaml-text', raw, textLine, {
           siteType: 'text',
           span: { start: textStart, end: lt },
           enclosingElement: enclosing,
+          uid: ownerIdentity ? ownerIdentity.uid : null,
+          automationId: ownerIdentity ? ownerIdentity.automationId : null,
+          inDataTemplate: dataTemplateDepth > 0,
+          elementName: owner >= 0 ? stack[owner] : null,
+          property: isPropElement ? enclosing.split('.').pop() : null,
         });
         // Sole-content candidacy: the text starts exactly where the last opened
         // element's content starts. Confirmed when the very next construct is
@@ -271,7 +324,10 @@ export function scanXamlFileDetailed(relPosix, text) {
         };
       }
       lastOpen = null;
-      if (stack.length) stack.pop();
+      if (stack.length) {
+        if (stack.pop() === 'DataTemplate') dataTemplateDepth -= 1;
+        identityStack.pop();
+      }
       advance(closeEnd);
       continue;
     }
@@ -324,13 +380,23 @@ export function scanXamlFileDetailed(relPosix, text) {
       if (localName === 'Setter' && localAttr === 'Property') setterProperty = attrValue;
     }
 
+    // The element's own identity, shared by every site on its attributes.
+    const uidAttr = attrs.find((a) => /(^|:)Uid$/.test(a.rawName));
+    const idAttr = attrs.find((a) => a.rawName === 'AutomationProperties.AutomationId');
+    const idLiteral = idAttr ? literalAttrValue(idAttr.value) : null;
+    const identity = {
+      uid: uidAttr ? uidAttr.value : null,
+      automationId: idLiteral == null ? null : decodeEntities(idLiteral),
+    };
+
     for (const attr of attrs) {
       let kind = null;
       if (localName === 'Setter') {
         if (attr.name !== 'Value') continue;
-        kind = kindForProperty(setterProperty);
+        kind = kindForProperty(setterProperty, keepLabels);
       } else {
         kind = Object.prototype.hasOwnProperty.call(ATTR_KIND, attr.name) ? ATTR_KIND[attr.name] : null;
+        if (!kind && keepLabels && Object.prototype.hasOwnProperty.call(WINUI_ATTR_KIND, attr.name)) kind = WINUI_ATTR_KIND[attr.name];
       }
       if (!kind) continue;
       const literal = literalAttrValue(attr.value);
@@ -341,11 +407,17 @@ export function scanXamlFileDetailed(relPosix, text) {
         elementName: localName,
         span: attr.span, // raw value incl. any '{}' escape prefix
         escaped: attr.value.startsWith('{}'),
+        uid: identity.uid,
+        automationId: identity.automationId,
+        inDataTemplate: dataTemplateDepth > 0,
+        property: localName === 'Setter' ? setterProperty : attr.rawName,
       });
     }
 
     if (!selfClosing && localName) {
       stack.push(localName);
+      identityStack.push(identity);
+      if (localName === 'DataTemplate') dataTemplateDepth += 1;
       lastOpen = {
         name: localName,
         gtIndex: j === n ? n - 1 : j,
@@ -364,8 +436,8 @@ export function scanXamlFileDetailed(relPosix, text) {
 
 // The schema-clean shape scanXaml persists: detailed span/structure fields
 // stripped (the inventory schema is additionalProperties:false by design).
-function scanXamlFile(relPosix, text, sites) {
-  for (const s of scanXamlFileDetailed(relPosix, text)) {
+function scanXamlFile(relPosix, text, sites, options) {
+  for (const s of scanXamlFileDetailed(relPosix, text, options)) {
     sites.push({
       file: s.file,
       line: s.line,
@@ -400,7 +472,7 @@ export function scanXaml(root, detection) {
       parseErrors += 1;
       continue;
     }
-    scanXamlFile(toPosix(relative(root, abs)), text, sites);
+    scanXamlFile(toPosix(relative(root, abs)), text, sites, { stack: detection && detection.app ? detection.app.stack : undefined });
   }
 
   const countsByKind = Object.fromEntries(JS_KINDS.map((k) => [k, 0]));
