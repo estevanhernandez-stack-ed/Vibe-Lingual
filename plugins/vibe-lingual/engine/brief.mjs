@@ -30,6 +30,16 @@ function isWpf(inv) {
   return !!(inv.app && inv.app.stack === 'wpf');
 }
 
+function isWinUi(inv) {
+  return !!(inv.app && inv.app.stack === 'winui');
+}
+
+// Either XAML stack. Used where the two share a decision (eliding the JS-only kinds);
+// their copy stays separate.
+function isXaml(inv) {
+  return isWpf(inv) || isWinUi(inv);
+}
+
 function isoDate(d = new Date()) {
   return d.toISOString().slice(0, 10);
 }
@@ -44,6 +54,27 @@ function excludedSites(inv) {
 
 function block1(inv) {
   const a = inv.app;
+  if (isWinUi(inv)) {
+    const w = a.winui || { csprojFiles: [], xamlFileCount: 0, reswFiles: [] };
+    const lines = ['## 1. Framework & i18n detection', ''];
+    lines.push('- **App stack:** WinUI 3 (Windows App SDK)');
+    lines.push(`- **WinUI project(s):** ${w.csprojFiles.length}`);
+    for (const f of w.csprojFiles.slice(0, 6)) lines.push(`  - \`${f}\``);
+    lines.push(`- **XAML surface:** ${w.xamlFileCount} file(s) (generated \`*.g.xaml\` excluded)`);
+    lines.push(
+      `- **Existing localization:** ${
+        inv.existingI18n.lib === 'resw'
+          ? `.resw resources present (${w.reswFiles.length} file(s)) — the natural extraction target`
+          : 'none — no .resw resources; the UI chrome is unlocalized'
+      }`,
+    );
+    lines.push('');
+    lines.push(
+      '> The `winui-resw` adapter runs the mutating loop: `extract` moves display text under one `x:Uid` per element and merges the keys into `Resources.resw`; sites it cannot name are staged, never guessed.',
+    );
+    lines.push('');
+    return lines.join('\n');
+  }
   if (isWpf(inv)) {
     const w = a.wpf || { csprojFiles: [], xamlFileCount: 0, resxFiles: [] };
     const lines = ['## 1. Framework & i18n detection', ''];
@@ -127,7 +158,7 @@ function block3(inv) {
     // On a WPF inventory the JS-only kinds sit at zero by construction — showing
     // seven zero rows reads as a broken scan, so they are elided there. The JS
     // path renders every kind, zeros included, exactly as before.
-    if (isWpf(inv) && inv.countsByKind[k] === 0) continue;
+    if (isXaml(inv) && inv.countsByKind[k] === 0) continue;
     lines.push(`| ${KIND_LABEL[k] || k} | ${inv.countsByKind[k]} |`);
   }
   const total = Object.values(inv.countsByKind).reduce((a, b) => a + b, 0);
@@ -143,7 +174,11 @@ function block3(inv) {
     }
     lines.push('');
   }
-  if (isWpf(inv)) {
+  if (isWinUi(inv)) {
+    lines.push(
+      '> Scanner owns display-attribute detection via a WHITELIST of display properties (Text/Content/Header/Title/Label/Description/ToolTipService.ToolTip/PlaceholderText/AutomationProperties.Name and the dialog button texts, Setter values included). Bindings (`{x:Bind …}`, `{Binding …}`) are machinery and are never inventoried; the `{}` escape prefix marks a literal.',
+    );
+  } else if (isWpf(inv)) {
     lines.push(
       '> Scanner owns display-attribute detection via a WHITELIST of display properties (Text/Content/Header/ToolTip/PlaceholderText/AutomationProperties.\\*, Setter values included). Markup-extension values (`{Binding …}`, `{DynamicResource …}`) are machinery and are never inventoried; the `{}` escape prefix marks a literal.',
     );
@@ -182,6 +217,16 @@ function block4(inv) {
 
 function block5(inv) {
   const included = includedSites(inv);
+  if (isWinUi(inv)) {
+    const lines = ['## 5. Gap + phased plan', ''];
+    lines.push('Arc: **extract → translate → guard**, run by the `winui-resw` adapter (the repo owns its own catalog fences).');
+    lines.push('');
+    lines.push(`- **Extract:** ${included.length} string site(s) across ${inv.componentsByDensity.length} XAML file(s) → keys in \`Strings/<language>/Resources.resw\`, each element given one \`x:Uid\`. Sites the transform cannot name are staged by reason.`);
+    lines.push('- **Translate:** one `Resources.resw` per language folder, same keys; the package manifest declares a language ONLY when the UI genuinely ships it.');
+    lines.push('- **Guard:** the repo\'s own per-language key-parity and display-literal fences. `winui-resw` emits neither (KTD-8).');
+    lines.push('');
+    return lines.join('\n');
+  }
   if (isWpf(inv)) {
     const lines = ['## 5. Gap + phased plan', ''];
     lines.push('Arc: **extract → wire culture → translate → guard** — pending the `wpf-resx` adapter (not yet implemented; this brief is the read side).');
@@ -207,6 +252,17 @@ function block5(inv) {
 
 function block6(inv) {
   const a = inv.app;
+  if (isWinUi(inv)) {
+    const lines = ['## 6. Stack-specific gotchas', ''];
+    lines.push('- **An `x:Uid` has no dot.** A dot is the resource loader\'s path separator. Two elements never share a key; a collision is staged, never suffixed.');
+    lines.push('- **Attached properties carry their namespace in the key:** `<Uid>.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name` and `<Uid>.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip`.');
+    lines.push('- **Code-composed strings cannot be extracted from XAML.** Strings built in C# need a key+data boundary so the view layer owns the sentence.');
+    lines.push('- **Bindings carry no copy** — but a `StringFormat` inside one can. The scanner excludes ALL binding values; sweep that copy by hand.');
+    lines.push('- **`AutomationId` is identity, not copy.** It is never moved to a table.');
+    lines.push('- **Font glyph coverage and RTL:** verify glyph coverage per target language; XAML layouts assume LTR (`FlowDirection`).');
+    lines.push('');
+    return lines.join('\n');
+  }
   if (isWpf(inv)) {
     const lines = ['## 6. Stack-specific gotchas', ''];
     lines.push('- **Declared languages must not outrun the UI.** A package manifest `<Resource Language>` entry is a Store-facing claim; adding one before the UI genuinely ships that language is a lie. Listing-language translation needs no code and no manifest change.');

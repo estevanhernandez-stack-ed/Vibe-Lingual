@@ -127,19 +127,20 @@ describe('registry — robustness (no crash, degrades cleanly)', () => {
 });
 
 describe('registry — roster + precedence', () => {
-  test('exactly five adapters registered, the two implemented first', () => {
+  test('exactly six adapters registered, the three implemented first', () => {
     expect(REGISTERED_ADAPTERS.map((a) => a.id)).toEqual([
       'next-intl',
       'wpf-resx',
+      'winui-resw',
       'pages-router',
       'react-i18next',
       'vue-i18n',
     ]);
   });
 
-  test('next-intl and wpf-resx are implemented; the three stubs are not', () => {
+  test('next-intl, wpf-resx and winui-resw are implemented; the three stubs are not', () => {
     const implemented = REGISTERED_ADAPTERS.filter((a) => a.implemented).map((a) => a.id);
-    expect(implemented).toEqual(['next-intl', 'wpf-resx']);
+    expect(implemented).toEqual(['next-intl', 'wpf-resx', 'winui-resw']);
   });
 });
 

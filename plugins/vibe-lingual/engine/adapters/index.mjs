@@ -12,6 +12,7 @@
 
 import { nextIntlAdapter } from './next-intl/index.mjs';
 import { wpfResxAdapter } from './wpf-resx/index.mjs';
+import { winuiReswAdapter } from './winui-resw/index.mjs';
 import { reactI18nextStub } from './_stubs/react-i18next.mjs';
 import { pagesRouterStub } from './_stubs/pages-router.mjs';
 import { vueI18nStub } from './_stubs/vue-i18n.mjs';
@@ -22,9 +23,11 @@ import { vueI18nStub } from './_stubs/vue-i18n.mjs';
 // Pages-Router app is named by its router (the disqualifier) rather than by an
 // installed react-i18next dep.
 // wpf-resx graduated from the stubs on 2026-09-06 (the mutating half landed);
+// winui-resw (KTD-8) registers after it; its signal is app.stack === 'winui', which
+// detect sets before the WPF arm, so the two never claim the same app.
 // its stack signal (app.stack === 'wpf') is definitive and cannot collide with
 // next-intl's routerType claim, so implemented order between them is moot.
-const IMPLEMENTED_ADAPTERS = [nextIntlAdapter, wpfResxAdapter];
+const IMPLEMENTED_ADAPTERS = [nextIntlAdapter, wpfResxAdapter, winuiReswAdapter];
 const STUB_ADAPTERS = [pagesRouterStub, reactI18nextStub, vueI18nStub];
 
 // The full ordered roster (implemented first). Exposed for introspection/tests.

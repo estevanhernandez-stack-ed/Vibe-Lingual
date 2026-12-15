@@ -148,7 +148,10 @@ routing around them. So, refined:
   (`{ path, contents }`).
 - `emitParityTest` emits into the target's own test culture (a jest file for JS
   catalogs, an xUnit file for resx).
-- An adapter may expose additional driver methods (wpf-resx: `extractXaml`) that
+- `winui-resw` stands down on `emitParityTest` and `emitGuard` by design (KTD-8): the target repo
+  owns its per-language catalog and display-literal fences, so both return
+  `{ standDown: true, reason }` and the SKILL reports that rather than emitting a file.
+- An adapter may expose additional driver methods (wpf-resx: `extractXaml`; winui-resw: `extractWinUi`) that
   the CLI dispatches to on its stack; the four contract methods remain the
   uniform surface.
 

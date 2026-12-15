@@ -15,6 +15,7 @@ import { extract, promoteStaged } from './extract.mjs';
 import { rollback as rollbackBatch } from './backup.mjs';
 import { resolveAdapter } from './adapters/index.mjs';
 import { wpfResxAdapter } from './adapters/wpf-resx/index.mjs';
+import { winuiReswAdapter } from './adapters/winui-resw/index.mjs';
 import { verifyParity } from './parity.mjs';
 
 const SUBCOMMANDS = ['scan', 'audit', 'extract', 'wire', 'parity', 'detect'];
@@ -34,6 +35,9 @@ function usage() {
     '            run the confidence-routed codemod over the inventory file set',
     '            (--stage-all forces every file to staging; --apply-staged <file>',
     '            promotes one staged rewrite to live source with backup)',
+    '            (a WinUI inventory routes to the winui-resw loop: x:Uid + Resources.resw;',
+    '            flags --uid-policy automationId-first|generated, --manifest <path>;',
+    '            defaults come from .vibe-lingual/config.json "winui" when a flag is absent)',
     '  wire <appRoot> [--locales a,b,c] [--source-locale en]',
     '            emit the next-intl wiring plan (request, locale cookie, patches)',
     '  parity <appRoot> --messages <dir> [--source-locale en]',
@@ -64,6 +68,8 @@ function usage() {
     '  --apply-staged <f>   promote ONE staged rewrite (live rel path) from the staged',
     '                       mirror to live source, backed up first. Reversible by batch.',
     '  --rollback <id>      restore a prior backup batch (ISO timestamp or batch id).',
+    '  --uid-policy <p>     WinUI only: automationId-first (default) or generated.',
+    '  --manifest <path>    WinUI only: write the conversion manifest here (also in a dry run).',
     '',
     'wire flags:',
     '  --locales a,b,c      explicit UI locale set (default: reuse detected list / [en]).',
@@ -159,6 +165,13 @@ function runAudit(argv) {
   // them over a WPF inventory would emit confident noise (the M8 fail-loud
   // principle applied to a stack). Scan/brief carry the WPF read side; audit
   // stands down until the wpf-resx adapter lands.
+  if (inventory.app && inventory.app.stack === 'winui') {
+    console.error(
+      'vibe-lingual audit: the audit rules are Next/JS-specific and do not apply to a WinUI inventory. ' +
+        'The scan brief carries the WinUI readiness picture; `extract` runs the winui-resw loop directly.',
+    );
+    return 1;
+  }
   if (inventory.app && inventory.app.stack === 'wpf') {
     console.error(
       'vibe-lingual audit: the audit rules are Next/JS-specific and do not apply to a WPF inventory. ' +
@@ -256,6 +269,50 @@ function parseLocales(v) {
   return list.length > 0 ? list : null;
 }
 
+// WinUI stack (KTD-8): x:Uid + Resources.resw. Flags beat .vibe-lingual/config.json's
+// "winui" block ({ uidPolicy, uidPrefix, resw }), which beats the defaults.
+function runExtractWinUi(args, root, inventory) {
+  const appRoot = (inventory.app && inventory.app.root) || root;
+  let cfg = {};
+  const cfgPath = join(appRoot, '.vibe-lingual', 'config.json');
+  if (existsSync(cfgPath)) {
+    try {
+      cfg = (JSON.parse(readFileSync(cfgPath, 'utf8')) || {}).winui || {};
+    } catch (e) {
+      console.error(`vibe-lingual extract (winui): .vibe-lingual/config.json is not valid JSON: ${e.message}`);
+      return 2;
+    }
+  }
+  const dryRun = !!args['dry-run'];
+  let res;
+  try {
+    res = winuiReswAdapter.extractWinUi(appRoot, inventory, {
+      dryRun,
+      uidPolicy: typeof args['uid-policy'] === 'string' ? args['uid-policy'] : cfg.uidPolicy,
+      uidPrefix: cfg.uidPrefix,
+      resw: cfg.resw,
+      manifestPath: typeof args.manifest === 'string' ? args.manifest : undefined,
+    });
+  } catch (e) {
+    console.error(`vibe-lingual extract (winui): ${e.message}`);
+    return 2;
+  }
+  const reasons = Object.entries(res.stagedByReason)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([r, n]) => `${r} ${n}`)
+    .join(', ');
+  console.error(
+    `vibe-lingual extract (winui${dryRun ? ', dry-run' : ''}): ${res.filesChanged} file(s) ${dryRun ? 'would change' : 'changed'}, ` +
+      `${res.entries.length} entrie(s), ${res.staged.length} site(s) staged` +
+      (reasons ? ` (${reasons})` : '') +
+      ` → ${res.reswPath}` +
+      (res.batchId ? `, backup batch ${res.batchId}` : '') +
+      (typeof args.manifest === 'string' ? `, manifest → ${args.manifest}` : ''),
+  );
+  console.log(JSON.stringify(res, null, 2));
+  return 0;
+}
+
 function runExtract(argv) {
   const args = parseArgs(argv);
   const root = args._[0] || process.cwd();
@@ -318,6 +375,10 @@ function runExtract(argv) {
   //   --resx-dir <rel>       default 'Properties'
   //   --locales a,b,c        seed per-culture catalogs with the key set
   //   --dry-run              plan + report, write nothing
+  if (inventory.app && inventory.app.stack === 'winui') {
+    return runExtractWinUi(args, root, inventory);
+  }
+
   if (inventory.app && inventory.app.stack === 'wpf') {
     if (typeof args['clr-namespace'] !== 'string' || !args['clr-namespace']) {
       console.error(
