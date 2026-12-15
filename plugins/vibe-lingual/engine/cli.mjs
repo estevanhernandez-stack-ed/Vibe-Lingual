@@ -70,6 +70,8 @@ function usage() {
     '  --rollback <id>      restore a prior backup batch (ISO timestamp or batch id).',
     '  --uid-policy <p>     WinUI only: automationId-first (default) or generated.',
     '  --manifest <path>    WinUI only: write the conversion manifest here (also in a dry run).',
+    '  --only <path>        WinUI only, repeatable: convert only these inventory files',
+    '                       (repo-relative posix paths). Unknown path: exit 2, nothing written.',
     '',
     'wire flags:',
     '  --locales a,b,c      explicit UI locale set (default: reuse detected list / [en]).',
@@ -82,6 +84,8 @@ function usage() {
 }
 
 // minimal flag parser: returns { _: positionals, ...named }
+const REPEATABLE_FLAGS = new Set(['only']);
+
 function parseArgs(argv) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -90,7 +94,8 @@ function parseArgs(argv) {
       const key = a.slice(2);
       const next = argv[i + 1];
       if (next != null && !next.startsWith('--')) {
-        out[key] = next;
+        if (REPEATABLE_FLAGS.has(key)) (out[key] = out[key] || []).push(next);
+        else out[key] = next;
         i += 1;
       } else {
         out[key] = true;
@@ -292,9 +297,10 @@ function runExtractWinUi(args, root, inventory) {
       uidPrefix: cfg.uidPrefix,
       resw: cfg.resw,
       manifestPath: typeof args.manifest === 'string' ? args.manifest : undefined,
+      only: args.only,
     });
   } catch (e) {
-    console.error(`vibe-lingual extract (winui): ${e.message}`);
+    console.error(`vibe-lingual extract (winui): ${e.message}` + (e.batchId ? ` (backup batch ${e.batchId}; --rollback ${e.batchId} restores it)` : ''));
     return 2;
   }
   const reasons = Object.entries(res.stagedByReason)

@@ -83,6 +83,17 @@ export function listXamlFiles(root) {
 // display-property whitelist → kind
 // ---------------------------------------------------------------------------
 
+// WinUI display properties (KTD-8, 2026-12-15). Added only when the stack is winui, so the
+// WPF inventory stays what it was before the WinUI stack existed.
+const WINUI_ATTR_KIND = {
+  PrimaryButtonText: 'xaml-text',
+  SecondaryButtonText: 'xaml-text',
+  CloseButtonText: 'xaml-text',
+  OnContent: 'xaml-text',
+  OffContent: 'xaml-text',
+  Label: 'xaml-text',
+};
+
 const ATTR_KIND = {
   Text: 'xaml-text',
   Content: 'xaml-text',
@@ -95,13 +106,6 @@ const ATTR_KIND = {
   Title: 'xaml-text',
   Caption: 'xaml-text',
   Description: 'xaml-text',
-  // WinUI display properties (KTD-8, 2026-12-15).
-  PrimaryButtonText: 'xaml-text',
-  SecondaryButtonText: 'xaml-text',
-  CloseButtonText: 'xaml-text',
-  OnContent: 'xaml-text',
-  OffContent: 'xaml-text',
-  Label: 'xaml-text',
   ToolTip: 'title',
   'ToolTipService.ToolTip': 'title',
   PlaceholderText: 'placeholder',
@@ -113,11 +117,12 @@ const ATTR_KIND = {
 // For property-element syntax (<Button.Content>text</…>) and Setter Property
 // values: the property name (last dotted segment for property elements) looked
 // up against the same whitelist.
-function kindForProperty(propName) {
+function kindForProperty(propName, winuiStack = false) {
   if (!propName) return null;
-  if (Object.prototype.hasOwnProperty.call(ATTR_KIND, propName)) return ATTR_KIND[propName];
+  const table = winuiStack ? { ...ATTR_KIND, ...WINUI_ATTR_KIND } : ATTR_KIND;
+  if (Object.prototype.hasOwnProperty.call(table, propName)) return table[propName];
   const last = propName.split('.').pop();
-  return Object.prototype.hasOwnProperty.call(ATTR_KIND, last) ? ATTR_KIND[last] : null;
+  return Object.prototype.hasOwnProperty.call(table, last) ? table[last] : null;
 }
 
 // Value-typed elements whose text content is a parsed VALUE, never copy — a
@@ -186,6 +191,14 @@ function isWinUiCopy(value, extra) {
   return isAttr || /\s/.test(value) || value.length > 2;
 }
 
+// The value XAML hands the control (winui). Text nodes: whitespace runs collapse to one space
+// and the ends trim. Attributes: raw tab/CR/LF each become a space BEFORE entity decoding (XML
+// attribute-value normalization, so &#10; stays a newline), and the ends are kept.
+export function normalizeWinUiValue(raw, siteType) {
+  if (siteType === 'attr') return decodeEntities(raw.replace(/[\t\r\n]/g, ' '));
+  return decodeEntities(raw.replace(/\s+/g, ' ').trim());
+}
+
 export function scanXamlFileDetailed(relPosix, text, options = {}) {
   const keepLabels = options.stack === 'winui';
   const namespace = basename(relPosix).replace(/\.xaml$/i, '');
@@ -209,7 +222,7 @@ export function scanXamlFileDetailed(relPosix, text, options = {}) {
   };
 
   const makeSite = (kind, raw, atLine, extra) => {
-    const value = decodeEntities(raw).trim();
+    const value = keepLabels ? normalizeWinUiValue(raw, extra && extra.siteType) : decodeEntities(raw).trim();
     if (keepLabels ? !isWinUiCopy(value, extra) : !isUserFacingText(value, kind)) return null;
     const site = {
       file: relPosix,
@@ -246,7 +259,7 @@ export function scanXamlFileDetailed(relPosix, text, options = {}) {
           advance(lt);
           continue;
         }
-        const propKind = enclosing && enclosing.includes('.') ? kindForProperty(enclosing) : null;
+        const propKind = enclosing && enclosing.includes('.') ? kindForProperty(enclosing, keepLabels) : null;
         // Identity: a property element (<Button.Content>) names its owner, the
         // element one level up; plain element text belongs to the element itself.
         const isPropElement = !!(enclosing && enclosing.includes('.'));
@@ -380,9 +393,10 @@ export function scanXamlFileDetailed(relPosix, text, options = {}) {
       let kind = null;
       if (localName === 'Setter') {
         if (attr.name !== 'Value') continue;
-        kind = kindForProperty(setterProperty);
+        kind = kindForProperty(setterProperty, keepLabels);
       } else {
         kind = Object.prototype.hasOwnProperty.call(ATTR_KIND, attr.name) ? ATTR_KIND[attr.name] : null;
+        if (!kind && keepLabels && Object.prototype.hasOwnProperty.call(WINUI_ATTR_KIND, attr.name)) kind = WINUI_ATTR_KIND[attr.name];
       }
       if (!kind) continue;
       const literal = literalAttrValue(attr.value);

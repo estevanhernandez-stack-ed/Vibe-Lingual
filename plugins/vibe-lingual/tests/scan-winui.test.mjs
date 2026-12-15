@@ -14,7 +14,7 @@ const WPF_APP = join(here, 'fixtures', 'wpf-app');
 
 function detailed(rel) {
   const text = readFileSync(join(WINUI_APP, rel), 'utf8');
-  return scanXamlFileDetailed(rel, text);
+  return scanXamlFileDetailed(rel, text, { stack: 'winui' });
 }
 
 const DIALOG = 'Views/SettingsDialog.xaml';

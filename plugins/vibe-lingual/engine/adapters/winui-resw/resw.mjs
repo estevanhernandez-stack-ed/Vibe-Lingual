@@ -70,9 +70,15 @@ export function emitResw(entries, eol = '\n') {
 // not shaped <data name="..."><value>...</value> is skipped.
 export function parseResw(text) {
   const entries = [];
-  const re = /<data\s+name="([^"]+)"[^>]*>[\s\S]*?<value>([\s\S]*?)<\/value>/g;
+  // One <data> element at a time: self-closing, or up to its own </data>. An empty or
+  // self-closing <value/> reads as "" and never reaches into the next entry.
+  const re = /<data\s+name="([^"]+)"([^>]*?)(\/>|>([\s\S]*?)<\/data>)/g;
   let m;
-  while ((m = re.exec(text)) !== null) entries.push({ key: unescapeXml(m[1]), value: unescapeXml(m[2]) });
+  while ((m = re.exec(text)) !== null) {
+    const body = m[4] === undefined ? '' : m[4];
+    const v = /<value>([\s\S]*?)<\/value>/.exec(body);
+    entries.push({ key: unescapeXml(m[1]), value: v ? unescapeXml(v[1]) : '' });
+  }
   return entries;
 }
 
