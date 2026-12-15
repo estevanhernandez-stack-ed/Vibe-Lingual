@@ -111,3 +111,16 @@ ledger.
 - The full jest suite stays green, and the WPF and JS fixtures are byte-identical.
 - A dry run on the 626 Mod Launcher reports files converted, keys, and staged sites with reasons. The total lands near
   its own count of 493 display literals, and every gap has a reason. The real run is 626's own cycle (its L5).
+
+## Outcome
+
+The dry run on the 626 Mod Launcher read it as stack `winui` with adapter `winui-resw`. It wrote nothing in 626.
+
+- **Scope:** a real run would change 27 files. It would write 466 rows under 349 distinct `x:Uid` and stage 26 sites. All 26 staged sites have the reason `uid-collision`.
+- **Match with 626's count:** rows plus staged sites equal 492, which is 626's measured `CountAll`, on every file. The plan said 493. We recomputed the count twice and got 492 on today's tree.
+- **Keys:** 0 plain `ToolTip` attributes in 626's XAML. 0 of the 466 keys collide with the 179 existing keys.
+- **Two writer fixes the dry run found:** the WinUI scan now keeps ALL-CAPS, two-letter and path labels (23 labels in 5 files were lost before). The scan now skips value elements such as `x:Boolean`.
+- **One prefix difference:** for `Tools/ToolsPanel.xaml` the default prefix is `ToolsPanel`, and 626 overrides it to `Tools`. `MainWindow.xaml` and `LibraryView.xaml` agree with the default.
+- **Safety:** the hashes of 626's 30 XAML files and its `git status` were identical before and after.
+
+The real run is 626's own cycle (its L5). It must set the `Tools` prefix first.
