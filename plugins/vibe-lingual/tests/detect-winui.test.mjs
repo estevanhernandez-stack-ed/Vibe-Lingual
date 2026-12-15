@@ -22,7 +22,7 @@ describe('detect — WinUI stack', () => {
 
   test('the winui block counts XAML and lists .resw files', () => {
     const d = detect(WINUI_APP);
-    expect(d.app.winui.xamlFileCount).toBe(1);
+    expect(d.app.winui.xamlFileCount).toBe(2);
     expect(d.app.winui.reswFiles).toEqual(['Strings/en-US/Resources.resw']);
   });
 

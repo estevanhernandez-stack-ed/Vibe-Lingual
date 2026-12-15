@@ -670,7 +670,7 @@ export function scan(root, detection) {
   // pass below cannot see (the RoRoRo dogfood scanned 395 literals as 0 sites).
   // The XAML scanner produces the same inventory shape; everything downstream of
   // this branch is the unchanged JS/TS path.
-  if (detection && detection.app && detection.app.stack === 'wpf') {
+  if (detection && detection.app && (detection.app.stack === 'wpf' || detection.app.stack === 'winui')) {
     return scanXaml(root, detection);
   }
 
