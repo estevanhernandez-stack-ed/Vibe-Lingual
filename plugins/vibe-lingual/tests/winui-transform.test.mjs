@@ -207,3 +207,11 @@ describe('idempotence and line endings', () => {
     expect(r.newText).toContain('x:Uid="SettingsSave"');
   });
 });
+
+describe('labels the JS gates would drop (626 dry run)', () => {
+  test('an ALL-CAPS label and a two-letter label are keyed', () => {
+    const r = run(doc('  <TextBlock Text="MODS" />\n  <Button Content="SP" />'));
+    expect(r.entries.map((e) => e.literal)).toEqual(['MODS', 'SP']);
+    expect(r.newText).not.toContain('Text="MODS"');
+  });
+});
