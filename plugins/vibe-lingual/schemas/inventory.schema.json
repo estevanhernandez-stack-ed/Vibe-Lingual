@@ -21,7 +21,7 @@
         "routerType": { "type": "string", "enum": ["app", "pages", "unknown"] },
         "turbopack": { "type": "boolean" },
         "ssrFiles": { "type": "array", "items": { "type": "string" } },
-        "stack": { "type": "string", "enum": ["js", "wpf"] },
+        "stack": { "type": "string", "enum": ["js", "wpf", "winui"] },
         "wpf": {
           "type": "object",
           "additionalProperties": false,
@@ -30,6 +30,16 @@
             "csprojFiles": { "type": "array", "items": { "type": "string" } },
             "xamlFileCount": { "type": "integer", "minimum": 0 },
             "resxFiles": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "winui": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["csprojFiles", "xamlFileCount", "reswFiles"],
+          "properties": {
+            "csprojFiles": { "type": "array", "items": { "type": "string" } },
+            "xamlFileCount": { "type": "integer", "minimum": 0 },
+            "reswFiles": { "type": "array", "items": { "type": "string" } }
           }
         }
       }

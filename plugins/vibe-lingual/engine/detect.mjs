@@ -362,6 +362,32 @@ function walkByExtension(dir, root, extRe, acc) {
   }
 }
 
+// WinUI (KTD-8): <UseWinUI>true</UseWinUI> is its own stack. Its csproj also
+// carries a `-windows` TargetFramework, so this arm is checked BEFORE WPF.
+const WINUI_CSPROJ_MARKER_RE = /<UseWinUI>\s*true\s*<\/UseWinUI>/i;
+
+function detectWinUi(root) {
+  const csprojAll = [];
+  walkByExtension(root, root, /\.csproj$/i, csprojAll);
+  const csprojFiles = csprojAll
+    .filter((rel) => {
+      const text = readText(join(root, ...rel.split('/')));
+      return text != null && WINUI_CSPROJ_MARKER_RE.test(text);
+    })
+    .sort();
+  if (csprojFiles.length === 0) return null;
+
+  const xamlFiles = [];
+  walkByExtension(root, root, /\.xaml$/i, xamlFiles);
+  const xamlFileCount = xamlFiles.filter((f) => !/\.g\.xaml$/i.test(f)).length;
+
+  const reswAll = [];
+  walkByExtension(root, root, /\.resw$/i, reswAll);
+  const reswFiles = reswAll.sort();
+
+  return { csprojFiles, xamlFileCount, reswFiles };
+}
+
 function detectWpf(root) {
   const csprojAll = [];
   walkByExtension(root, root, /\.csproj$/i, csprojAll);
@@ -410,6 +436,19 @@ export function detect(root) {
   // The WPF probe runs only when the JS probes came up empty — a repo with any
   // JS-app signal keeps stack 'js' even if it happens to carry a stray .xaml.
   if (framework === 'none' && routerType === 'unknown') {
+    const winui = detectWinUi(root);
+    if (winui) {
+      app.stack = 'winui';
+      app.winui = winui;
+      return {
+        app,
+        existingI18n: {
+          lib: winui.reswFiles.length > 0 ? 'resw' : null,
+          languageList: null,
+          localePref: null,
+        },
+      };
+    }
     const wpf = detectWpf(root);
     if (wpf) {
       app.stack = 'wpf';
