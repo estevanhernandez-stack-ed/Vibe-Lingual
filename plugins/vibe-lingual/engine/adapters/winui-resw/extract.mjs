@@ -13,6 +13,9 @@
 //                           inventory, else <project>/Strings/en-US/Resources.resw)
 //     options.manifestPath  write the conversion manifest here (also in a dry run)
 //     options.dryRun        plan + report; no source, .resw or backup is written
+//     options.only          repo-relative posix paths: convert only these inventory files.
+//                           An unknown path throws before any read or write.
+//     options.writeFile     the write seam (default fs.writeFileSync), for failure tests
 //
 // Returns { dryRun, files, entries, staged, stagedByReason, manifest, batchId,
 //           reswPath, filesChanged, entriesAdded }.
@@ -48,7 +51,17 @@ export function extractWinUi(appRoot, inventory, options = {}) {
   const reswText = reswExists ? readFileSync(reswAbs, 'utf8') : emitResw([]);
   const takenKeys = new Set(parseResw(reswText).map((e) => e.key));
 
-  const files = [...new Set(inventory.sites.map((s) => s.file))].sort();
+  const writeFile = options.writeFile || writeFileSync;
+  const inventoried = [...new Set(inventory.sites.map((s) => s.file))].sort();
+  let files = inventoried;
+  if (options.only !== undefined && options.only !== null) {
+    const only = [...new Set([].concat(options.only).map((p) => String(p).replace(/\\/g, '/')))];
+    const unknown = only.filter((p) => !inventoried.includes(p));
+    if (unknown.length > 0) {
+      throw new Error(`--only: not in the inventory: ${unknown.join(', ')}`);
+    }
+    files = inventoried.filter((f) => only.includes(f));
+  }
   const perFile = [];
   const pending = []; // { rel, newText } to write after the merge is proven
   const allEntries = [];
@@ -86,18 +99,29 @@ export function extractWinUi(appRoot, inventory, options = {}) {
   let batchId = null;
   if (!dryRun) {
     const batch = new BackupBatch(appRoot);
-    for (const p of pending) {
-      batch.backupFile(p.rel);
-      writeFileSync(join(appRoot, p.rel), p.newText, 'utf8');
+    let failure = null;
+    try {
+      // The .resw first: an extra key is harmless, a converted XAML with no key is not.
+      if (allEntries.length > 0 && (merged.added > 0 || !reswExists)) {
+        if (reswExists) batch.backupFile(reswRel);
+        else batch.recordCreatedCatalog(reswRel);
+        mkdirSync(dirname(reswAbs), { recursive: true });
+        writeFile(reswAbs, merged.text, 'utf8');
+      }
+      for (const p of pending) {
+        batch.backupFile(p.rel);
+        writeFile(join(appRoot, p.rel), p.newText, 'utf8');
+      }
+    } catch (e) {
+      failure = e;
     }
-    if (allEntries.length > 0 && (merged.added > 0 || !reswExists)) {
-      if (reswExists) batch.backupFile(reswRel);
-      else batch.recordCreatedCatalog(reswRel);
-      mkdirSync(dirname(reswAbs), { recursive: true });
-      writeFileSync(reswAbs, merged.text, 'utf8');
-    }
+    // Always commit, so --rollback finds every file touched so far, even after a failure.
     const committed = batch.commit({ tool: 'winui-resw extract' });
     batchId = committed ? batch.batchId : null;
+    if (failure) {
+      failure.batchId = batchId;
+      throw failure;
+    }
   }
 
   const stagedByReason = {};

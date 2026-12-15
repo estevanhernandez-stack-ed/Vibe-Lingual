@@ -161,7 +161,10 @@ export function transformWinUiSource(text, relPosix, options) {
     }
     edits.push({ start: removal.start, end: removal.end, replacement: removal.collapse ? ' />' : '' });
 
-    const raw = site.siteType === 'attr' ? text.slice(site.span.start, site.span.end) : text.slice(site.span.start, site.span.end).trim();
+    // The literal is the value as XAML reads it, whitespace normalized the same way as the scan,
+    // so the manifest line reproduces the .resw value (entities stay as written).
+    const sliced = text.slice(site.span.start, site.span.end);
+    const raw = site.siteType === 'attr' ? sliced.replace(/[\t\r\n]/g, ' ') : sliced.replace(/\s+/g, ' ').trim();
     entries.push({
       key: keyFor(res.uid, property),
       value: site.text,
