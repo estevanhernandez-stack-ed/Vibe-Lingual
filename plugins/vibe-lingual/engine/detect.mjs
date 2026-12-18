@@ -433,12 +433,17 @@ export function detect(root) {
     stack: 'js',
   };
 
-  // The WPF probe runs only when the JS probes came up empty — a repo with any
+  // The desktop probes run only when the JS probes came up empty — a repo with any
   // JS-app signal keeps stack 'js' even if it happens to carry a stray .xaml.
-  if (framework === 'none' && routerType === 'unknown') {
+  // A folder named app/ or pages/ is a JS signal only beside a package.json:
+  // desktop apps have App/ and Pages/ folders too, and Windows matches the name
+  // without regard to case. Without this, such an app was read as a Next.js app.
+  if (framework === 'none' && (routerType === 'unknown' || pkg == null)) {
     const winui = detectWinUi(root);
     if (winui) {
       app.stack = 'winui';
+      app.routerType = 'unknown';
+      app.ssrFiles = [];
       app.winui = winui;
       return {
         app,
@@ -452,6 +457,8 @@ export function detect(root) {
     const wpf = detectWpf(root);
     if (wpf) {
       app.stack = 'wpf';
+      app.routerType = 'unknown';
+      app.ssrFiles = [];
       app.wpf = wpf;
       return {
         app,
