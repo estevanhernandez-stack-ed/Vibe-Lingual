@@ -72,7 +72,8 @@ function usage() {
     '                       mirror to live source, backed up first. Reversible by batch.',
     '  --rollback <id>      restore a prior backup batch (ISO timestamp or batch id).',
     '  --clr-namespace <ns> WPF only, REQUIRED: the namespace of the Strings class, which',
-    '                       xmlns:loc points at (e.g. My.App.Properties).',
+    '                       xmlns:loc points at (e.g. My.App.Properties). The WPF flags',
+    '                       default to .vibe-lingual/config.json "wpf" when absent.',
     '  --project-dir <rel>  WPF only: the app project folder under <appRoot> (default: the root).',
     '  --resx-dir <rel>     WPF only: the catalog folder under the project (default: Properties).',
     '  --locales a,b,c      WPF only: also seed Strings.<culture>.resx with every key.',
@@ -394,23 +395,41 @@ function runExtract(argv) {
   }
 
   if (inventory.app && inventory.app.stack === 'wpf') {
-    if (typeof args['clr-namespace'] !== 'string' || !args['clr-namespace']) {
+    // Flags beat .vibe-lingual/config.json's "wpf" block ({ clrNamespace, projectDir,
+    // resxDir, locales }), which beats the defaults. The namespace has no default: a
+    // wrong one compiles nowhere.
+    const appRoot = (inventory.app && inventory.app.root) || root;
+    let cfg = {};
+    const cfgPath = join(appRoot, '.vibe-lingual', 'config.json');
+    if (existsSync(cfgPath)) {
+      try {
+        cfg = (JSON.parse(readFileSync(cfgPath, 'utf8')) || {}).wpf || {};
+      } catch (e) {
+        console.error(`vibe-lingual extract (wpf): .vibe-lingual/config.json is not valid JSON: ${e.message}`);
+        return 2;
+      }
+    }
+    const flag = (name) => (typeof args[name] === 'string' && args[name] ? args[name] : undefined);
+    const clrNamespace = flag('clr-namespace') || (typeof cfg.clrNamespace === 'string' ? cfg.clrNamespace : '');
+    if (!clrNamespace) {
       console.error(
-        'vibe-lingual extract (wpf): --clr-namespace is required (e.g. --clr-namespace My.App.Properties).',
+        'vibe-lingual extract (wpf): the namespace of the Strings class is required. Pass --clr-namespace ' +
+          '(e.g. --clr-namespace My.App.Properties) or set wpf.clrNamespace in .vibe-lingual/config.json.',
       );
       return 2;
     }
-    const appRoot = (inventory.app && inventory.app.root) || root;
     let res;
     try {
       res = wpfResxAdapter.extractXaml(appRoot, inventory, {
-        clrNamespace: args['clr-namespace'],
-        projectDir: typeof args['project-dir'] === 'string' ? args['project-dir'] : '',
-        resxDir: typeof args['resx-dir'] === 'string' ? args['resx-dir'] : 'Properties',
+        clrNamespace,
+        projectDir: flag('project-dir') ?? (typeof cfg.projectDir === 'string' ? cfg.projectDir : ''),
+        resxDir: flag('resx-dir') ?? (typeof cfg.resxDir === 'string' && cfg.resxDir ? cfg.resxDir : 'Properties'),
         locales:
           typeof args.locales === 'string'
             ? args.locales.split(',').map((s) => s.trim()).filter(Boolean)
-            : [],
+            : Array.isArray(cfg.locales)
+              ? cfg.locales.filter((l) => typeof l === 'string' && l)
+              : [],
         dryRun: !!args['dry-run'],
       });
     } catch (e) {

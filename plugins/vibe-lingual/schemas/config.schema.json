@@ -5,7 +5,7 @@
   "description": "Captured by `/vibe-lingual:first-run-setup` on first invocation in a target app. Records the detected framework + adapter + the soft decisions the localize loop reads (timeZone, dual-locale, locales, catalog layout). Lives at .vibe-lingual/config.json in the target app. Idempotent — re-running first-run-setup refreshes it.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "framework", "adapter", "routerType", "sourceLocale", "messagesDir"],
+  "required": ["schemaVersion", "framework", "adapter", "routerType", "sourceLocale"],
   "properties": {
     "schemaVersion": { "const": 1 },
     "framework": {
@@ -15,8 +15,13 @@
     },
     "adapter": {
       "type": "string",
-      "description": "The vibe-lingual adapter that claimed this app. v1 implements next-intl only; a non-match records 'not-yet-implemented' and localize refuses to mutate.",
-      "enum": ["next-intl", "not-yet-implemented"]
+      "description": "The vibe-lingual adapter that claimed this app: next-intl (Next.js App Router), wpf-resx (WPF) or winui-resw (WinUI 3). A non-match records 'not-yet-implemented' and localize refuses to mutate.",
+      "enum": ["next-intl", "wpf-resx", "winui-resw", "not-yet-implemented"]
+    },
+    "stack": {
+      "type": "string",
+      "description": "The detected app stack. 'js' when absent. For 'wpf' and 'winui', framework is 'none', routerType is 'unknown', and the messagesDir, catalogLayout, cookieName and decisions fields do not apply.",
+      "enum": ["js", "wpf", "winui"]
     },
     "routerType": { "type": "string", "enum": ["app", "pages", "unknown"] },
     "sourceLocale": {
@@ -30,7 +35,7 @@
     },
     "messagesDir": {
       "type": "string",
-      "description": "Catalog directory, relative to the app root. Default 'messages'."
+      "description": "JS stack only. Catalog directory, relative to the app root. Default 'messages'."
     },
     "catalogLayout": {
       "type": "string",
@@ -82,6 +87,31 @@
       "properties": {
         "autoWrite": { "type": "string", "enum": ["high", "medium", "low"], "default": "high" },
         "stage": { "type": "string", "enum": ["high", "medium", "low"], "default": "medium" }
+      }
+    },
+    "wpf": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "WPF stack (wpf-resx adapter). Read by `extract` when the matching flag is absent.",
+      "properties": {
+        "clrNamespace": {
+          "type": "string",
+          "description": "The namespace of the public Strings class, which xmlns:loc points at. Usually <RootNamespace>.Properties. No default: `extract` stops without it."
+        },
+        "projectDir": {
+          "type": "string",
+          "description": "The app project folder, relative to the app root (POSIX). Default: the app root."
+        },
+        "resxDir": {
+          "type": "string",
+          "default": "Properties",
+          "description": "The catalog folder, relative to the project folder. Strings.resx, the per-culture files and Strings.cs live here."
+        },
+        "locales": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Cultures to seed. Each gets Strings.<culture>.resx with every key and the source text as the value to translate."
+        }
       }
     },
     "winui": {

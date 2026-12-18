@@ -5,8 +5,9 @@
 // These tests pin the contract of that file. The proof that it compiles and that the
 // strings resolve is the real-app run recorded in docs/dogfood.
 
-import { mkdtempSync, cpSync, existsSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, cpSync, existsSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { detect } from '../engine/detect.mjs';
@@ -23,6 +24,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WPF_APP = join(here, 'fixtures', 'wpf-app');
+const CLI = join(here, '..', 'engine', 'cli.mjs');
 const OPTIONS = { clrNamespace: 'FixtureApp.Properties' };
 
 function withFixture(run) {
@@ -194,5 +196,71 @@ describe('wpf-resx accessor: the extract loop writes it', () => {
       expect(readFileSync(join(tmp, 'Properties', 'Strings.cs')).equals(first)).toBe(false);
       expect(rollback(tmp, second.batchId).ok).toBe(true);
       expect(readFileSync(join(tmp, 'Properties', 'Strings.cs')).equals(first)).toBe(true);
+    }));
+});
+
+describe('CLI: a WPF extract', () => {
+  const run = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
+
+  function withInventory(runIt) {
+    return withFixture((tmp) => {
+      const inv = join(tmp, '.inv.json');
+      writeFileSync(inv, JSON.stringify(scan(tmp, detect(tmp))));
+      return runIt(tmp, inv);
+    });
+  }
+
+  test('names the accessor class in its summary line', () =>
+    withInventory((tmp, inv) => {
+      const r = run(['extract', tmp, '--inventory', inv, '--clr-namespace', 'FixtureApp.Properties']);
+      expect(r.status).toBe(0);
+      expect(r.stderr).toContain('accessor class written → Properties/Strings.cs');
+      expect(JSON.parse(r.stdout).accessor.action).toBe('written');
+    }));
+
+  test('says so when it does not write the class', () =>
+    withInventory((tmp, inv) => {
+      writeFileSync(join(tmp, 'Properties', 'Strings.cs'), 'namespace X { public static class Strings { } }\n', 'utf8');
+      const r = run(['extract', tmp, '--inventory', inv, '--clr-namespace', 'FixtureApp.Properties']);
+      expect(r.status).toBe(0);
+      expect(r.stderr).toContain('accessor class not written');
+      expect(r.stderr).not.toContain('accessor class written');
+    }));
+
+  test('the config "wpf" block supplies the namespace, the folder and the cultures; a flag wins', () =>
+    withInventory((tmp, inv) => {
+      const cfgDir = join(tmp, '.vibe-lingual');
+      mkdirSync(cfgDir, { recursive: true });
+      writeFileSync(
+        join(cfgDir, 'config.json'),
+        JSON.stringify({ wpf: { clrNamespace: 'From.Config', resxDir: 'Resources', locales: ['de'] } }),
+      );
+      const r = run(['extract', tmp, '--inventory', inv]);
+      expect(r.status).toBe(0);
+      const out = JSON.parse(r.stdout);
+      expect(out.resxPath).toBe('Resources/Strings.resx');
+      expect(out.localeFiles).toEqual(['Resources/Strings.de.resx']);
+      expect(readFileSync(join(tmp, 'Resources', 'Strings.cs'), 'utf8')).toContain('namespace From.Config');
+      expect(readFileSync(join(tmp, 'Views', 'MainWindow.xaml'), 'utf8')).toContain('clr-namespace:From.Config');
+    }));
+
+  test('a flag beats the config', () =>
+    withInventory((tmp, inv) => {
+      const cfgDir = join(tmp, '.vibe-lingual');
+      mkdirSync(cfgDir, { recursive: true });
+      writeFileSync(join(cfgDir, 'config.json'), JSON.stringify({ wpf: { clrNamespace: 'From.Config' } }));
+      const r = run(['extract', tmp, '--inventory', inv, '--clr-namespace', 'From.Flag', '--dry-run']);
+      expect(r.status).toBe(0);
+      expect(JSON.parse(r.stdout).accessor).toMatchObject({ path: 'Properties/Strings.cs', action: 'would-write' });
+      expect(readFileSync(join(tmp, 'Views', 'MainWindow.xaml'), 'utf8')).not.toContain('From.');
+    }));
+
+  test('with no namespace anywhere it stops, exit 2, and names both places to set it', () =>
+    withInventory((tmp, inv) => {
+      const r = run(['extract', tmp, '--inventory', inv]);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('--clr-namespace');
+      expect(r.stderr).toContain('wpf.clrNamespace');
+      expect(existsSync(join(tmp, 'Properties', 'Strings.cs'))).toBe(false);
     }));
 });
