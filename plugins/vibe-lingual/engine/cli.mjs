@@ -35,11 +35,14 @@ function usage() {
     '            run the confidence-routed codemod over the inventory file set',
     '            (--stage-all forces every file to staging; --apply-staged <file>',
     '            promotes one staged rewrite to live source with backup)',
+    '            (a WPF inventory routes to the wpf-resx loop: x:Static + Strings.resx + the',
+    '            public Strings class; it needs --clr-namespace)',
     '            (a WinUI inventory routes to the winui-resw loop: x:Uid + Resources.resw;',
     '            flags --uid-policy automationId-first|generated, --manifest <path>;',
     '            defaults come from .vibe-lingual/config.json "winui" when a flag is absent)',
     '  wire <appRoot> [--locales a,b,c] [--source-locale en]',
-    '            emit the next-intl wiring plan (request, locale cookie, patches)',
+    '            print the wiring plan of the matched adapter as JSON (next-intl: request,',
+    '            locale cookie, patches; wpf-resx and winui-resw: their own files and notes)',
     '  parity <appRoot> --messages <dir> [--source-locale en]',
     '            verify recursive key-path catalog parity across locales',
     '  detect <appRoot>',
@@ -68,6 +71,12 @@ function usage() {
     '  --apply-staged <f>   promote ONE staged rewrite (live rel path) from the staged',
     '                       mirror to live source, backed up first. Reversible by batch.',
     '  --rollback <id>      restore a prior backup batch (ISO timestamp or batch id).',
+    '  --clr-namespace <ns> WPF only, REQUIRED: the namespace of the Strings class, which',
+    '                       xmlns:loc points at (e.g. My.App.Properties). The WPF flags',
+    '                       default to .vibe-lingual/config.json "wpf" when absent.',
+    '  --project-dir <rel>  WPF only: the app project folder under <appRoot> (default: the root).',
+    '  --resx-dir <rel>     WPF only: the catalog folder under the project (default: Properties).',
+    '  --locales a,b,c      WPF only: also seed Strings.<culture>.resx with every key.',
     '  --uid-policy <p>     WinUI only: automationId-first (default) or generated.',
     '  --manifest <path>    WinUI only: write the conversion manifest here (also in a dry run).',
     '  --only <path>        WinUI only, repeatable: convert only these inventory files',
@@ -386,23 +395,41 @@ function runExtract(argv) {
   }
 
   if (inventory.app && inventory.app.stack === 'wpf') {
-    if (typeof args['clr-namespace'] !== 'string' || !args['clr-namespace']) {
+    // Flags beat .vibe-lingual/config.json's "wpf" block ({ clrNamespace, projectDir,
+    // resxDir, locales }), which beats the defaults. The namespace has no default: a
+    // wrong one compiles nowhere.
+    const appRoot = (inventory.app && inventory.app.root) || root;
+    let cfg = {};
+    const cfgPath = join(appRoot, '.vibe-lingual', 'config.json');
+    if (existsSync(cfgPath)) {
+      try {
+        cfg = (JSON.parse(readFileSync(cfgPath, 'utf8')) || {}).wpf || {};
+      } catch (e) {
+        console.error(`vibe-lingual extract (wpf): .vibe-lingual/config.json is not valid JSON: ${e.message}`);
+        return 2;
+      }
+    }
+    const flag = (name) => (typeof args[name] === 'string' && args[name] ? args[name] : undefined);
+    const clrNamespace = flag('clr-namespace') || (typeof cfg.clrNamespace === 'string' ? cfg.clrNamespace : '');
+    if (!clrNamespace) {
       console.error(
-        'vibe-lingual extract (wpf): --clr-namespace is required (e.g. --clr-namespace My.App.Properties).',
+        'vibe-lingual extract (wpf): the namespace of the Strings class is required. Pass --clr-namespace ' +
+          '(e.g. --clr-namespace My.App.Properties) or set wpf.clrNamespace in .vibe-lingual/config.json.',
       );
       return 2;
     }
-    const appRoot = (inventory.app && inventory.app.root) || root;
     let res;
     try {
       res = wpfResxAdapter.extractXaml(appRoot, inventory, {
-        clrNamespace: args['clr-namespace'],
-        projectDir: typeof args['project-dir'] === 'string' ? args['project-dir'] : '',
-        resxDir: typeof args['resx-dir'] === 'string' ? args['resx-dir'] : 'Properties',
+        clrNamespace,
+        projectDir: flag('project-dir') ?? (typeof cfg.projectDir === 'string' ? cfg.projectDir : ''),
+        resxDir: flag('resx-dir') ?? (typeof cfg.resxDir === 'string' && cfg.resxDir ? cfg.resxDir : 'Properties'),
         locales:
           typeof args.locales === 'string'
             ? args.locales.split(',').map((s) => s.trim()).filter(Boolean)
-            : [],
+            : Array.isArray(cfg.locales)
+              ? cfg.locales.filter((l) => typeof l === 'string' && l)
+              : [],
         dryRun: !!args['dry-run'],
       });
     } catch (e) {
@@ -414,8 +441,18 @@ function runExtract(argv) {
         `${res.entriesAdded} entrie(s) added (${res.totalEntries} total) → ${res.resxPath}, ` +
         `${res.staged.length} site(s) staged for hand conversion` +
         (res.batchId ? `, backup batch ${res.batchId}` : '') +
-        (res.localeFiles.length ? `, culture catalogs: ${res.localeFiles.join(', ')}` : ''),
+        (res.localeFiles.length ? `, culture catalogs: ${res.localeFiles.join(', ')}` : '') +
+        (res.accessor.action === 'skip' ? '' : `, accessor class ${res.accessor.action} → ${res.accessor.path}`),
     );
+    if (res.accessor.action === 'skip' && res.accessor.reason !== 'no-keys') {
+      console.error(`vibe-lingual extract (wpf): accessor class not written. ${res.accessor.note}`);
+    }
+    if (res.accessor.skippedKeys.length > 0) {
+      console.error(
+        `vibe-lingual extract (wpf): ${res.accessor.skippedKeys.length} catalog key(s) have no accessor member ` +
+          `(the name is not usable in C#): ${res.accessor.skippedKeys.map((k) => k.key).join(', ')}`,
+      );
+    }
     console.log(JSON.stringify(res, null, 2));
     return 0;
   }
@@ -473,7 +510,7 @@ function runWire(argv) {
   if (!resolved.adapter) {
     console.error(
       `vibe-lingual wire: no adapter for framework "${resolved.framework}" ` +
-        `(status: ${resolved.status}). Only next-intl (App Router) is implemented in v1.`,
+        `(status: ${resolved.status}). Implemented: next-intl (App Router), wpf-resx, winui-resw.`,
     );
     console.log(JSON.stringify(resolved, null, 2));
     return 1;

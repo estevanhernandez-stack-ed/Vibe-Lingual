@@ -1,26 +1,44 @@
 ---
 name: localize
-description: This skill should be used when the user says "/vibe-lingual:localize", "localize my app", "extract my strings to next-intl", "wire up i18n", or wants to run the mutating localization loop. Reads inventory.json + audit.json + the matched adapter, then runs extract -> wire -> translate -> guard with confidence routing (high auto-write+backup / medium stage / low inline-only), per-file backup + rollback, and idempotent re-runs. Mutates the target — confidence-routed and reversible.
+description: This skill should be used when the user says "/vibe-lingual:localize", "localize my app", "extract my strings to next-intl", "move my XAML strings to resources", "wire up i18n", or wants to run the mutating localization loop. Reads inventory.json and the matched adapter. On a Next.js app it also reads audit.json and runs extract -> wire -> translate -> guard with confidence routing (high auto-write+backup / medium stage / low inline-only). On a WPF app it writes x:Static references, Strings.resx and the public Strings class. On a WinUI 3 app it writes x:Uid keys and Resources.resw. Every run is backed up, reversible, and safe to run again. Mutates the target.
 ---
 
 # /vibe-lingual:localize — the mutating loop
 
 Load `vibe-lingual:guide` first for the i18n-retrofit persona and posture.
 
-This is the third and final step of the scan → audit → localize arc, and the ONLY one that touches source. It runs the five-phase loop — **extract → wire framework → translate → wire-to-locale → guard** — driving the deterministic engine for the mechanical work and surfacing the soft decisions (timeZone, dual-locale) as interview gates. Confidence-routed like the sibling `/vibe-prompt:remediate` and `/vibe-sec:fix`: high-confidence files auto-write (backed up first), medium stages for review, low is a suggestion only. Every write is reversible by timestamped batch.
+This is the final step of the arc, and the ONLY one that touches source.
+
+## Which loop runs
+
+Read `app.stack` in `.vibe-lingual/state/inventory.json` first. It decides everything below.
+
+| `app.stack` | Writer | Follow |
+|---|---|---|
+| `js` or absent | `next-intl` (Next.js App Router) | this skill from "Prerequisites" to "Banner template" |
+| `wpf` | `wpf-resx` | "The WPF loop" near the end. Skip the JS sections. |
+| `winui` | `winui-resw` | "The WinUI 3 loop" near the end. Skip the JS sections. |
+
+Engine commands use the plugin root. See "Running the engine" in the guide.
+
+## The JS loop
+
+It runs the five-phase loop — **extract → wire framework → translate → wire-to-locale → guard** — driving the deterministic engine for the mechanical work and surfacing the soft decisions (timeZone, dual-locale) as interview gates. Confidence-routed like the sibling `/vibe-prompt:remediate` and `/vibe-sec:fix`: high-confidence files auto-write (backed up first), medium stages for review, low is a suggestion only. Every write is reversible by timestamped batch.
 
 ## Prerequisites
 
 | Input | Required | Notes |
 |---|---|---|
 | `.vibe-lingual/state/inventory.json` | REQUIRED | Produced by `/vibe-lingual:scan`. The string-site source of truth. |
-| `.vibe-lingual/state/audit.json` | REQUIRED | Produced by `/vibe-lingual:audit`. Its readiness GATES auto-write (blocked files never get written) and its REQUIRED timeZone decision gates the date surface. |
+| `.vibe-lingual/state/audit.json` | REQUIRED on `js` | Produced by `/vibe-lingual:audit`. Its readiness GATES auto-write (blocked files never get written) and its REQUIRED timeZone decision gates the date surface. Not used on `wpf` or `winui`: there is no audit for those stacks. |
 | `.vibe-lingual/config.json` | OPTIONAL | Produced by `/vibe-lingual:first-run-setup`. Carries the framework + adapter + resolved decisions. Absent → run first-run-setup first (the loop invokes it). |
-| A matched adapter | REQUIRED | The registry must resolve an implemented adapter for the detected framework. v1 implements next-intl (App Router) only — a non-match means localize REFUSES to mutate and reports `not-yet-implemented` cleanly (KTD-3). |
+| A matched adapter | REQUIRED | The registry must resolve an implemented adapter: `next-intl` (App Router), `wpf-resx` or `winui-resw`. A non-match means localize REFUSES to mutate and reports `not-yet-implemented` cleanly (KTD-3). |
 
-If `inventory.json` or `audit.json` is missing, tell the user to run `/vibe-lingual:scan` then `/vibe-lingual:audit` first, and exit. Never re-scan or re-audit from inside localize.
+If `inventory.json` is missing, tell the user to run `/vibe-lingual:scan` first, and exit. On `js`, if `audit.json` is missing, tell the user to run `/vibe-lingual:audit` first, and exit. Never re-scan or re-audit from inside localize.
 
-## Flags
+## Flags (JS loop)
+
+`--dry-run` and `--rollback` work on every stack. The other flags in this table are for the JS loop. The WPF and WinUI loops list their own flags.
 
 | Flag | Effect |
 |---|---|
@@ -66,7 +84,7 @@ Every auto-write batch creates a timestamped backup batch at `.vibe-lingual/loca
 
 Invoke `session-logger` (sentinel start). Read + validate `inventory.json` against `inventory.schema.json` and `audit.json` against `audit.schema.json`. If either is missing/invalid, instruct the user to (re-)run the upstream command and exit. Read `config.json` if present; if absent, hand off to `first-run-setup` to capture the framework + adapter + decisions, then continue.
 
-Resolve the adapter via the registry (`engine/adapters/index.mjs` → `resolveAdapter(detection)`). If `status !== 'ready'` (no implemented adapter), STOP: surface the `not-yet-implemented` report naming the detected framework, friction-log `adapter-not-implemented`, and exit WITHOUT mutating anything. v1 only mutates next-intl App Router apps.
+Resolve the adapter via the registry (`engine/adapters/index.mjs` → `resolveAdapter(detection)`); `node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" wire <appRoot>` prints the matched adapter and its wiring plan. If `status !== 'ready'` (no implemented adapter), STOP: surface the `not-yet-implemented` report naming the detected framework, friction-log `adapter-not-implemented`, and exit WITHOUT mutating anything. The JS loop mutates next-intl App Router apps only.
 
 ### 2. Gate on the REQUIRED decisions
 
@@ -76,7 +94,7 @@ Before any date-surface work, the audit's REQUIRED `timezone` decision must be a
 
 Run the engine in dry-run to route every file without writing:
 ```bash
-node engine/cli.mjs extract <appRoot> \
+node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" extract <appRoot> \
   --inventory <appRoot>/.vibe-lingual/state/inventory.json \
   --audit <appRoot>/.vibe-lingual/state/audit.json \
   --dry-run
@@ -96,7 +114,7 @@ Catalogs are MERGED, never clobbered: existing keys survive (a human-edited tran
 
 Emit the next-intl wiring set (modeled byte-for-byte on the cowpath):
 ```bash
-node engine/cli.mjs wire <appRoot> [--locales <reused-list>] [--source-locale en]
+node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" wire <appRoot> [--locales <reused-list>] [--source-locale en]
 ```
 The `WiredFileSet` carries: `request.ts` (AVAILABLE-list guard + try/catch source-locale fallback — a selected-but-missing catalog never crashes the request), `locale-cookie.ts` (the single cookie-name source), the layout `<NextIntlClientProvider>` mount patch, the `next.config` `createNextIntlPlugin` patch, and **the jest config patch** — which does two things: injects the `transformIgnorePatterns` ESM allowlist (next-intl 4.x is ESM-only — the existing suite breaks on first run without it) AND adds `<rootDir>/.vibe-lingual/` to `testPathIgnorePatterns` so jest never globs the plugin's own per-file backups (which mirror `*.test.tsx` copies and would fail as bare, pre-wrap suites — the Celestia3 dogfood found this). Reuse a detected language list (e.g. `SUPPORTED_LANGUAGES`) for the UI locale set; model UI locale SEPARATELY from any content/output locale. Apply the new files + patches with the same backup discipline as extract.
 
@@ -111,7 +129,7 @@ Mirror the UI locale → cookie + `router.refresh()`, guarded by a cookie-differ
 ### 8. Guard (the ratchet + parity)
 
 Emit the two guards:
-- **Parity test** — `node engine/cli.mjs parity <appRoot> --messages <dir>` verifies recursive key-path parity across catalogs (catches BOTH missing AND extra keys). Write the `emitParityTest` output into the app's test suite. This is the single highest-value reusable guard.
+- **Parity test** — `node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" parity <appRoot> --messages <dir>` verifies recursive key-path parity across catalogs (catches BOTH missing AND extra keys). Write the `emitParityTest` output into the app's test suite. This is the single highest-value reusable guard.
 - **jsx-no-literals ratchet** — flip `react/jsx-no-literals` to `error` per **FULLY-extracted file ONLY**. With per-site routing a written file may be PARTIAL (its low sites are still inline literals) — ratcheting it would turn the build red. Feed the guard emitter **`summary.ratchetableFiles`** (auto-written files with `fullyExtracted === true`), never the raw `written` list. The emitter globs dynamic-route segments with `*` (never the literal `[param]`, which silently never matches) and self-verifies via `eslint --print-config`.
 
 ### 9. Test-harness collateral (engine-driven)
@@ -148,9 +166,194 @@ Staged:       <staged-count> file(s) in .vibe-lingual/localize/staged/ — revie
 Next: review staged files, run your test suite, then translate the marked locales.
 ```
 
+## The WPF loop (`wpf-resx`)
+
+For an inventory with `app.stack: "wpf"`. The writer replaces each display string in the XAML with `{x:Static loc:Strings.Key}`, puts the text in `Strings.resx`, and writes the public `Strings` class those references need. There is no audit step, no confidence routing and no staging folder: a site is converted, or it is left whole and listed as staged.
+
+### 1. Ask about a live language switch. Do this first.
+
+Ask the user, with AskUserQuestion: **must the app change language while it is running, without a restart?**
+
+- **No, a restart is fine.** Go on. Tell the user to say so next to the language setting.
+- **Yes.** Stop and explain before any write. `{x:Static}` resolves once, when the XAML loads, so this output cannot change language live. A live switch needs a markup extension over a source that raises change events, and vibe-lingual v0.2.0 does not write one. RoRoRo took this output for 480 strings, then added a language picker, and had to sweep every reference a second time. The user can still choose to run the extract now and sweep again later. That is their decision, made with this cost in view. Never choose for them.
+
+### 2. Get the settings
+
+The writer needs these. Read `wpf` in `.vibe-lingual/config.json` first; ask only for what is missing, then save the answers there (see `first-run-setup`).
+
+| Setting | Flag | Meaning |
+|---|---|---|
+| `clrNamespace` | `--clr-namespace` | REQUIRED. The namespace of the `Strings` class. Use `<RootNamespace>.Properties`, where `RootNamespace` is the value in the app's `.csproj`, or the project file's name when the `.csproj` does not set it. A wrong value does not compile. |
+| `projectDir` | `--project-dir` | The folder of the app's `.csproj`, relative to the app root. Needed when the project is not at the root (for example `src/MyApp`). |
+| `resxDir` | `--resx-dir` | The catalog folder inside the project. Default `Properties`. |
+| `locales` | `--locales fr,de` | Cultures to seed. Each gets `Strings.<culture>.resx` with every key. |
+
+A flag beats the config. With no namespace in either place the engine stops with exit code 2.
+
+### 3. Dry run
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" extract <appRoot> \
+  --inventory <appRoot>/.vibe-lingual/state/inventory.json \
+  --dry-run
+```
+
+Add the flags from step 2 when the config does not hold them. A dry run writes nothing: no source, no catalog, no backup. Show the user the summary line and these fields of the JSON it prints:
+
+- `filesChanged` and `entriesAdded`: how many XAML files and catalog keys a real run would make.
+- `staged[]`: each site the writer will not convert, with `file`, `line`, `text` and `reason`. List them all. They are hand work.
+- `accessor`: `would-write`, or `skip` with a `reason` and a `note`. If it is `skip`, read the note to the user now (see step 5).
+
+Get the user's go before the real run.
+
+### 4. Real run
+
+The same command without `--dry-run`. In order, the writer:
+
+1. Backs up each XAML file it will change into one batch, then rewrites it. A display attribute becomes `{x:Static loc:Strings.<Key>}`. Text that is the only content of an element with a text property (a `TextBlock`, a `Button`) moves into that property. The root element gets `xmlns:loc="clr-namespace:<clrNamespace>"` once.
+2. Merges the new keys into `<projectDir>/<resxDir>/Strings.resx`. Existing keys and values stay.
+3. Seeds each culture in `locales`: `Strings.<culture>.resx` gets every missing key with the source text as its value and the comment `TODO translate`. A translated value is never overwritten.
+4. Writes `<projectDir>/<resxDir>/Strings.cs`, the public class with one member for each key.
+
+Note the `batchId` in the output. It is the handle for rollback.
+
+### 5. Check the `Strings` class
+
+`{x:Static}` needs a public class named `Strings`. Read `accessor` in the output:
+
+- **`written` or `unchanged`:** the writer owns `Strings.cs` and keeps it in step with the catalog on every run. Tell the user not to edit it by hand.
+- **`skip`, reason `designer-class-exists`:** the project has a `Strings.Designer.cs`. The writer left it alone. That class must be public and must hold every key. Visual Studio's default generator makes it internal, and `dotnet build` never runs the generator that updates it. The simplest fix is to delete the designer file and its `<Generator>` entry in the `.csproj`, then run the extract again so the writer makes `Strings.cs`. Ask before you delete anything.
+- **`skip`, reason `hand-written-class`:** a `Strings.cs` exists that vibe-lingual did not write. It must declare a public static member for every key in the XAML. The writer will not touch it.
+- **`skippedKeys` is not empty:** those catalog keys cannot be C# member names. They were in the catalog before the run. Code reads them with `Strings.Get("key")`.
+
+An old-style (non-SDK) project does not pick up new `.cs` files on its own. Add `<Compile Include="Properties\Strings.cs" />` to its `.csproj`.
+
+### 6. Build
+
+Run `dotnet build` on the app project and show the result. This is the check that matters: a reference to a key with no member is a build error (`MC3011`), not a blank label. If the build fails, show the errors and offer the rollback. Do not call the run done on the writer's own summary.
+
+### 7. The culture at start-up
+
+`node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" wire <appRoot>` prints the wiring plan as JSON. The entry in `files` whose path ends with `CultureBootstrap.cs.snippet` shows the two lines that select the UI culture. They must run before any window is made. Show the snippet and ask where the app's start-up code is. Write the lines only with the user's go; this is the one hand edit to C# in the loop.
+
+### 8. Translate
+
+The writer seeds the culture files; it does not translate. When the user asks, draft the values in `Strings.<culture>.resx` in this session, one `<value>` at a time. Never change a key, and never touch `Strings.resx` values while you translate. The comment `TODO translate` marks what is still source text; remove it from an entry when its value is translated.
+
+### 9. Say what is not done
+
+End with these, in plain words:
+
+- **Staged sites** are still literal text in the XAML. Give the count and the list.
+- **A sentence split across `Run` elements** is converted in pieces: each `Run` gets its own key, and loose text between them is staged. Word order differs between languages, so join such a sentence by hand into one key with placeholders.
+- **Text composed in C#** was not read. View-model properties, messages built at catch sites and formatters stay in the source language. On RoRoRo this was more than half of the final key count.
+- **A `static readonly` collection filled with `Strings.Key` values** keeps the start-up language. Store the keys and call `Strings.Get(key)` when the text is shown.
+- **No fence tests were written.** The adapter can emit an xUnit parity test and a display-literal ratchet, but v0.2.0 has no command for them.
+
+### Rollback and re-runs
+
+- **Rollback:** `node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" extract <appRoot> --rollback <batchId>` restores every XAML file and catalog to its exact bytes, and removes the catalog files and the `Strings.cs` that the run created. An empty `Properties` folder can remain.
+- **A second run changes nothing.** A converted attribute is a markup extension, so the scanner no longer sees it. Run `/vibe-lingual:scan` again after new UI work, then this loop: only the new strings move.
+
+### WPF banner
+
+```
+═══ Vibe-Lingual localize (WPF) ═══
+App:        <appRoot>   Writer: wpf-resx
+
+Extract:    <f> XAML file(s) rewritten · <k> key(s) added (<t> total) · <s> site(s) staged
+Catalog:    <projectDir>/Properties/Strings.resx   Cultures seeded: <list or none>
+Class:      Properties/Strings.cs <written | unchanged | NOT written: reason>
+Build:      dotnet build <passed | FAILED: n errors>
+
+Backup batch: <batchId>   (rollback: /vibe-lingual:localize --rollback <batchId>)
+Language:     a change applies on the next start (x:Static). No live switch.
+Not done:     <s> staged site(s) · text composed in C# · translation of <list>
+
+Next: convert the staged sites by hand, then translate the seeded culture files.
+```
+
+## The WinUI 3 loop (`winui-resw`)
+
+For an inventory with `app.stack: "winui"`. WinUI localizes through `x:Uid`: the element gets one `x:Uid`, the display attribute is removed from the XAML, and the resource loader applies every key named `<Uid>.<Property>` from `Resources.resw`. Keys belong to an element, so two elements never share a key. There is no audit step and no confidence routing.
+
+### 1. Settings
+
+Read `winui` in `.vibe-lingual/config.json`; ask only for what the user wants to change, and save it there.
+
+| Setting | Flag | Meaning |
+|---|---|---|
+| `uidPolicy` | `--uid-policy` | `automationId-first` (default): a literal `AutomationId` with no dot and no space becomes the Uid, else a generated one. `generated`: always generated, as `<prefix><Thing>`, where `<Thing>` is the element's `x:Name` or the first three words of its text. An `x:Uid` the element already has is always kept. |
+| `uidPrefix` | config only | A map from a XAML path (relative to the app root, forward slashes) to its prefix. Default prefix: the file's base name without a final `View`, `Dialog`, `Page` or `Window`. |
+| `resw` | config only | The neutral `.resw`, relative to the app root. Default: the detected `Strings/en-US/Resources.resw`. |
+
+### 2. Dry run, with the manifest
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" extract <appRoot> \
+  --inventory <appRoot>/.vibe-lingual/state/inventory.json \
+  --dry-run --manifest <appRoot>/.vibe-lingual/state/winui-manifest.json
+```
+
+A dry run leaves every source file byte-identical and opens no backup. The summary line gives the files that would change, the keys, and the staged sites by reason. The manifest lists every key with its literal, file, line and property. Show the user the staged sites grouped by reason:
+
+| Reason | Meaning |
+|---|---|
+| `uid-collision` | Two elements in one file would get the same Uid, or the Uid is already a key prefix in the `.resw`. The writer never adds a number. Give one element an `x:Name` or an `x:Uid` by hand, or set a `uidPrefix`, and run again. |
+| `inline-content` | Text inside `Run`, `Hyperlink` or mixed inline content. A sentence split across inlines needs one whole key built in code. |
+| `not-sole-content` | The text is not the only content of its element. |
+| `property-element` | Property-element syntax, such as `<Button.Content>…</Button.Content>`. |
+| `setter-value` | A display value on a `Setter` element. |
+| `no-text-property` | Text in an element with no known text property. |
+| `bound-uid` | The element's `x:Uid` is a markup extension, not a literal. |
+| `uid-invalid` | The element's own `x:Uid` holds a dot. |
+| `uid-unnameable` | The element has no name and its text has no letters or digits to build a Uid from. |
+
+A staged site stays whole in the XAML. Get the user's go before the real run.
+
+### 3. Real run
+
+The same command without `--dry-run`. Keep `--manifest` if the user wants the record. To convert some files only, add `--only <path>` for each one (paths relative to the app root, forward slashes); a path that is not in the inventory stops the run with exit code 2 before any write.
+
+The writer backs up each file it changes into one batch, gives the element its `x:Uid` (or keeps the one it has), removes the display attribute, and appends the keys to the `.resw`. An attached property's key carries its namespace, for example `<Uid>.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name`. Note the `batchId`.
+
+### 4. Build and look
+
+Run `dotnet build` on the app project and show the result. Then tell the user to start the app and look at the converted screens: a key that does not match an element shows as empty text, and no build catches that.
+
+### 5. Say what is not done
+
+- **Staged sites** are still literal text. Give the count by reason.
+- **Text composed in C#** was not read.
+- **Other languages:** the writer fills the neutral `.resw` only. Each language needs its own `Strings/<language>/Resources.resw` with the same keys.
+- **No parity test and no guard.** `winui-resw` emits neither.
+
+### Rollback and re-runs
+
+The same as WPF: `extract <appRoot> --rollback <batchId>` restores every file. A second run changes no file and adds no key.
+
+### WinUI banner
+
+```
+═══ Vibe-Lingual localize (WinUI 3) ═══
+App:        <appRoot>   Writer: winui-resw
+
+Extract:    <f> XAML file(s) changed · <k> key(s) · <s> site(s) staged (<reason n, reason n>)
+Catalog:    <path to Strings/en-US/Resources.resw>
+Manifest:   <path, or not written>
+Build:      dotnet build <passed | FAILED: n errors>
+
+Backup batch: <batchId>   (rollback: /vibe-lingual:localize --rollback <batchId>)
+Not done:     <s> staged site(s) · text composed in C# · other languages' .resw files
+
+Next: start the app and check the converted screens, then clear the staged sites.
+```
+
 ## Friction triggers
 
 See the family `friction-triggers` convention. Highlights:
+- `xaml-build-failed-after-extract` — `dotnet build` failed after a WPF or WinUI extract. P0. Confidence: high.
+- `wpf-live-switch-wanted` — the user needs a live language switch, which the WPF writer cannot give. Confidence: high.
 - `adapter-not-implemented` — the detected framework has no implemented adapter; localize refused to mutate. Confidence: high.
 - `required-decision-unanswered` — the timeZone decision was not answered and date sites exist; the date surface was held. Confidence: high.
 - `auto-write-rolled-back` — the user rolled back an auto-applied batch. Confidence: high → raise the auto-write bar or move a category to always-stage.
@@ -169,3 +372,7 @@ See the family `friction-triggers` convention. Highlights:
 - Ship a vibe-lingual API key or call our own external service to translate. Use the APP's configured LLM, or mark the keys for a later pass.
 - Extract a structural `Intl` site (tz-offset math / locale-invariant parsing). The scanner excluded it; the codemod leaves it alone. Extracting it corrupts logic (KTD-5).
 - Mutate when no implemented adapter claims the app. Report `not-yet-implemented` and stop (KTD-3).
+- Run a WPF extract before the user has answered the live-language-switch question.
+- Call a WPF or WinUI run done before `dotnet build` passes.
+- Edit `Strings.cs` by hand, or replace a `Strings` class that vibe-lingual did not write.
+- Apply the JS loop's audit gate, confidence routing or staging folder to a XAML app. They do not exist there.

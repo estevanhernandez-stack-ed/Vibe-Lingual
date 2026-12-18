@@ -15,3 +15,23 @@ jobs:
         with:
           node-version: 20
       - run: node scripts/check-plugin.js
+
+  engine-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: plugins/vibe-lingual
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: plugins/vibe-lingual/package-lock.json
+      - run: npm ci
+      - run: npm test

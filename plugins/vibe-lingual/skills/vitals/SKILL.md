@@ -1,13 +1,13 @@
 ---
 name: vitals
-description: "This skill should be used when the user says `/vibe-lingual:vitals` or wants a structural integrity check on the vibe-lingual install. Runs read-only structural checks against the plugin's manifest, SKILLs, engine modules, next-intl adapter, and schemas, and reports findings in a banner-style report. Implements Pattern #8 (Plugin Self-Test) from the Self-Evolving Plugin Framework. Read-only — no auto-fix."
+description: "This skill should be used when the user says `/vibe-lingual:vitals` or wants a structural integrity check on the vibe-lingual install. Runs read-only structural checks against the plugin's manifest, SKILLs, engine modules, the three adapters (next-intl, wpf-resx, winui-resw), and schemas, and reports findings in a banner-style report. Implements Pattern #8 (Plugin Self-Test) from the Self-Evolving Plugin Framework. Read-only — no auto-fix."
 ---
 
 # /vibe-lingual:vitals — structural self-test
 
 Slash command `/vibe-lingual:vitals`. Runs **read-only** structural checks against the installed plugin files, reports findings in a banner-style report with per-check status (✓ pass, ⚠ warn, ✗ fail), and prints a summary line. No writes, no auto-fix.
 
-This is Pattern #8 (Plugin Self-Test) from the Self-Evolving Plugin Framework. vibe-lingual carries a 9-module engine, a deep next-intl adapter (wire + transform + guard + templates), three JSON schemas, and nine SKILLs that cross-reference each other. A missing engine module or a deleted template surfaces as a cryptic error mid-localize at the worst possible moment — the middle of a confidence-routed auto-write. Vitals makes the structural state visible in one pass: cheap to run, hard to misread.
+This is Pattern #8 (Plugin Self-Test) from the Self-Evolving Plugin Framework. vibe-lingual carries a 12-module engine, three adapters (next-intl with its templates, wpf-resx, winui-resw), three JSON schemas, and nine SKILLs that cross-reference each other. A missing engine module or a deleted template surfaces as a cryptic error mid-localize at the worst possible moment — the middle of a confidence-routed auto-write. Vitals makes the structural state visible in one pass: cheap to run, hard to misread.
 
 ## Before You Start
 
@@ -26,24 +26,27 @@ Vitals does **not** call `friction-logger.log()`. Running a structural self-test
 One-sentence opening before the report renders:
 
 ```
-Running structural sweep — checking plugin.json, all nine SKILLs, the engine modules, the next-intl adapter + templates, the schemas, and the test suite.
+Running structural sweep — checking plugin.json, all nine SKILLs, the engine modules, the three adapters + the next-intl templates, the schemas, and the test suite.
 ```
 
 Then render the report. No narration between checks.
 
 ## Runtime Paths
 
-All paths vitals reads (never writes). Walk up from this SKILL file to the plugin root `plugins/vibe-lingual/`.
+All paths vitals reads (never writes). They are relative to the plugin root: `${CLAUDE_PLUGIN_ROOT}`, whose real value the command file states, or the folder two levels above this skill's folder.
 
 | What | Where |
 |------|-------|
 | Plugin manifest | `.claude-plugin/plugin.json` |
 | SKILL files | `skills/*/SKILL.md` |
 | Command files | `commands/*.md` |
-| Engine modules | `engine/{cli,detect,scan,brief,audit,audit-report,extract,backup,parity}.mjs` |
+| Engine modules | `engine/{cli,detect,scan,scan-xaml,text-heuristics,ignore,brief,audit,audit-report,extract,backup,parity}.mjs` |
 | Adapter | `engine/adapters/index.mjs`, `engine/adapters/adapter.contract.md` |
 | next-intl adapter | `engine/adapters/next-intl/{index,wire,transform,guard}.mjs` |
 | next-intl templates | `engine/adapters/next-intl/templates/*.template` |
+| wpf-resx adapter | `engine/adapters/wpf-resx/{index,wire,transform,extract,resx,accessor,parity,guard}.mjs` |
+| winui-resw adapter | `engine/adapters/winui-resw/{index,wire,transform,extract,resw,uid}.mjs` |
+| Engine packages | `node_modules/@babel/parser`, `node_modules/jscodeshift` |
 | Schemas | `schemas/{inventory,audit,config}.schema.json` |
 | Tests | `tests/*.test.mjs` |
 
@@ -77,11 +80,11 @@ first-run-setup    session-logger    friction-logger    evolve-lingual
 
 ### Check #3 — Engine modules present + CLI dispatches every subcommand
 
-**Read** the nine engine modules: `cli.mjs`, `detect.mjs`, `scan.mjs`, `brief.mjs`, `audit.mjs`, `audit-report.mjs`, `extract.mjs`, `backup.mjs`, `parity.mjs`. Then read `cli.mjs` and confirm its `SUBCOMMANDS` array still lists `scan`, `audit`, `extract`, `wire`, `parity`, `detect`. **Report:** ✓ pass `9/9 engine modules present, 6 subcommands wired`; ✗ fail lists each missing module and any subcommand dropped from dispatch.
+**Read** the twelve engine modules: `cli.mjs`, `detect.mjs`, `scan.mjs`, `scan-xaml.mjs`, `text-heuristics.mjs`, `ignore.mjs`, `brief.mjs`, `audit.mjs`, `audit-report.mjs`, `extract.mjs`, `backup.mjs`, `parity.mjs`. Then read `cli.mjs` and confirm its `SUBCOMMANDS` array still lists `scan`, `audit`, `extract`, `wire`, `parity`, `detect`. Then confirm the two packages the engine imports are installed: `node_modules/@babel/parser/package.json` and `node_modules/jscodeshift/package.json` under the plugin root. **Report:** ✓ pass `12/12 engine modules present, 6 subcommands wired, packages installed`; ✗ fail lists each missing module and any subcommand dropped from dispatch; ✗ fail `engine packages not installed` when either package is absent, with the fix: run `npm ci --omit=dev` in the plugin root. Without the packages no engine command starts.
 
-### Check #4 — next-intl adapter pieces present
+### Check #4 — adapter pieces present
 
-**Read** `engine/adapters/index.mjs`, `engine/adapters/adapter.contract.md`, and the four next-intl files `engine/adapters/next-intl/{index,wire,transform,guard}.mjs`. **Report:** ✓ pass `adapter registry + next-intl (wire/transform/guard) present`; ✗ fail lists each missing file. A missing `transform.mjs` or `wire.mjs` means localize cannot mutate — fail-hard.
+**Read** `engine/adapters/index.mjs`, `engine/adapters/adapter.contract.md`, the four next-intl files `engine/adapters/next-intl/{index,wire,transform,guard}.mjs`, the eight wpf-resx files `engine/adapters/wpf-resx/{index,wire,transform,extract,resx,accessor,parity,guard}.mjs`, and the six winui-resw files `engine/adapters/winui-resw/{index,wire,transform,extract,resw,uid}.mjs`. **Report:** ✓ pass `adapter registry + next-intl (4) + wpf-resx (8) + winui-resw (6) present`; ✗ fail lists each missing file. A missing `transform.mjs`, `extract.mjs` or `wire.mjs` means localize cannot mutate on that stack — fail-hard. A missing `wpf-resx/accessor.mjs` means WPF output does not compile.
 
 ### Check #5 — next-intl templates present
 
@@ -97,7 +100,7 @@ first-run-setup    session-logger    friction-logger    evolve-lingual
 
 ### Check #8 — Engine test suite present + green
 
-**Read** the `tests/` directory; confirm the core suites exist (`detect`, `scan`, `audit`, `adapters`, `wire`, `transform`, `guard`, `parity`, `backup`, `extract`, `extract-dogfood-defects`). If the run is from the plugin repo with devDeps installed, optionally run `npm test` (never bare `npx jest` — the suites are native-ESM `.mjs` and need the `--experimental-vm-modules` flag the `npm test` script sets; `npx jest` reports a false "Cannot use import statement outside a module" failure) and capture the pass/fail totals. **Report:** ✓ pass `<N> suites present` (and `<T> tests green` when run); ⚠ warn if a core suite file is absent; ✗ fail if `npm test` was run and any test failed (surface the failing suite name). When devDeps are not installed, this check is presence-only — note it.
+**Read** the `tests/` directory; confirm the core suites exist (`detect`, `scan`, `audit`, `adapters`, `wire`, `transform`, `guard`, `parity`, `backup`, `extract`, `extract-dogfood-defects`, and for the XAML stacks `scan-xaml`, `text-gates`, `detect-wpf`, `wpf-resx`, `wpf-accessor`, `detect-winui`, `scan-winui`, `winui-resw`, `winui-transform`, `winui-uid`). If the run is from the plugin repo with devDeps installed, optionally run `npm test` (never bare `npx jest` — the suites are native-ESM `.mjs` and need the `--experimental-vm-modules` flag the `npm test` script sets; `npx jest` reports a false "Cannot use import statement outside a module" failure) and capture the pass/fail totals. **Report:** ✓ pass `<N> suites present` (and `<T> tests green` when run); ⚠ warn if a core suite file is absent; ✗ fail if `npm test` was run and any test failed (surface the failing suite name). When devDeps are not installed, this check is presence-only — note it.
 
 ## Output Format
 
@@ -117,7 +120,7 @@ One blank line before the first check.
   ┌──────────────────────────────────────────────────────────────────┐
   │ ✓  Check 1 — plugin.json valid + required fields present          │
   └──────────────────────────────────────────────────────────────────┘
-     name: vibe-lingual, version: 0.1.0
+     name: vibe-lingual, version: 0.2.0
 ```
 
 Status glyphs: `✓` pass · `⚠` warn · `✗` fail. Two spaces after the glyph. Box width 68 columns. A ✓ pass renders one summary metric line.

@@ -1,6 +1,6 @@
 ---
 name: audit
-description: This skill should be used when the user says "/vibe-lingual:audit", "audit my i18n readiness", "what will bite me when I localize", "check for i18n gotchas", or wants per-file readiness + a phased localization plan. Reads .vibe-lingual/state/inventory.json, applies the gotcha rules (firebase-admin-ssr, structural-intl, timezone, rtl, dynamic-route-glob), and writes .vibe-lingual/state/audit.json + a dated audit report. Read-only.
+description: This skill should be used when the user says "/vibe-lingual:audit", "audit my i18n readiness", "what will bite me when I localize", "check for i18n gotchas", or wants per-file readiness + a phased localization plan. For Next.js/React apps; it stands down on a WPF or WinUI 3 app. Reads .vibe-lingual/state/inventory.json, applies the gotcha rules (firebase-admin-ssr, structural-intl, timezone, rtl, dynamic-route-glob), and writes .vibe-lingual/state/audit.json + a dated audit report. Read-only.
 ---
 
 # /vibe-lingual:audit — gotcha + readiness analysis
@@ -8,6 +8,16 @@ description: This skill should be used when the user says "/vibe-lingual:audit",
 Load `vibe-lingual:guide` first for the i18n-retrofit persona and posture.
 
 Surface the retrofit traps before any code moves. Audit reads the cached scan inventory, applies the five gotcha rules, surfaces the per-app decisions the plugin must NOT auto-resolve, classifies each file ready-or-blocked, and lays out the phased plan. This is the middle step of the scan → audit → localize arc — still read-only. `localize` is the only mutating step, and it sits behind both scan and audit.
+
+## WPF and WinUI 3: audit stands down
+
+Read `app.stack` in the cached inventory before anything else. If it is `wpf` or `winui`, do not run the engine's `audit`: the five rules below are Next.js rules, and the engine exits 1 on a XAML inventory with a message that says so. Write no `audit.json` and no report. Tell the user:
+
+- The audit does not apply to this stack.
+- The limits for this stack are in Block 6 of the scan brief.
+- The next step is `/vibe-lingual:localize`, which starts with a dry run.
+
+Then end the run. Everything below is for the `js` stack.
 
 ## Prerequisite
 
@@ -51,9 +61,9 @@ Surface the retrofit traps before any code moves. Audit reads the cached scan in
 
 3. **Compute the dated paths.** Today's date in `YYYY-MM-DD` (UTC, for stable filenames). Audit path: `.vibe-lingual/state/audit.json`. Report path: `docs/vibe-lingual/audit-<date>.md`. Both relative to the target app root.
 
-4. **Run the engine.** From the plugin's `engine/` directory:
+4. **Run the engine.** See "Running the engine" in the guide for the plugin root:
    ```bash
-   node engine/cli.mjs audit <appRoot> \
+   node "${CLAUDE_PLUGIN_ROOT}/engine/cli.mjs" audit <appRoot> \
      --inventory <appRoot>/.vibe-lingual/state/inventory.json \
      --audit <appRoot>/.vibe-lingual/state/audit.json \
      --report <appRoot>/docs/vibe-lingual/audit-<date>.md

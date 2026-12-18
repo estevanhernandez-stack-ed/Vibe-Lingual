@@ -60,6 +60,19 @@ export function isIdentifierShaped(s) {
   return false;
 }
 
+// A compound word a person reads: letter-only parts joined by "-" or "/", starting
+// with a capital. "Re-authenticate", "Sign-in", "E-mail", "Wi-Fi", "Yes/No", "N/A".
+// The CSS-token and identifier gates both match this shape, so without this check
+// a real label is dropped with no trace (issue #4: a Button Content="Re-authenticate"
+// missing from a 1,200-line file). A CSS class or a path starts lower-case or holds
+// a digit, a bracket or a colon, so neither reaches here: "flex-col", "bg-black/50",
+// "w-1/2", "src/app". One part of a single capital letter is allowed ("E-mail", "N/A").
+const COMPOUND_WORD_RE = /^[A-Z][A-Za-z]*(?:[-/][A-Za-z]+)+$/;
+
+export function isCompoundWord(s) {
+  return COMPOUND_WORD_RE.test(s.trim());
+}
+
 // Final gate for whether a candidate string is user-facing copy worth a site.
 // `kind` lets the gate apply a kind-specific floor: a text node that is a single
 // token of <=2 chars is below the floor for a standalone translation key — it is
@@ -70,8 +83,10 @@ export function isUserFacingText(s, kind) {
   const t = s.trim();
   if (!t) return false;
   if (!hasLetter(t)) return false;
-  if (isCssClassString(t)) return false;
-  if (isIdentifierShaped(t)) return false;
+  if (!isCompoundWord(t)) {
+    if (isCssClassString(t)) return false;
+    if (isIdentifierShaped(t)) return false;
+  }
   if (kind === 'jsx-text' || kind === 'xaml-text') {
     const tokens = t.split(/\s+/);
     if (tokens.length === 1 && t.length <= 2) return false;
