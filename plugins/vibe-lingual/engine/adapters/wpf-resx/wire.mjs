@@ -44,18 +44,15 @@ export function wire(ctx = {}) {
 
   const patches = [
     {
-      file: '<app>.csproj',
-      kind: 'resx-public-codegen',
+      file: `${resxDir}/${resourceClass}.cs`,
+      kind: 'accessor-class',
       description:
-        `Add to the csproj so the designer class is PUBLIC (x:Static needs it):\n` +
-        `  <ItemGroup>\n` +
-        `    <EmbeddedResource Update="${resxPath}">\n` +
-        `      <Generator>PublicResXFileCodeGenerator</Generator>\n` +
-        `      <LastGenOutput>${resourceClass}.Designer.cs</LastGenOutput>\n` +
-        `    </EmbeddedResource>\n` +
-        `  </ItemGroup>\n` +
-        `Per-culture files (${resourceClass}.<culture>.resx) need no entry — the SDK builds\n` +
-        `satellite assemblies from them automatically.`,
+        `x:Static needs a PUBLIC class named ${resourceClass} in ${clrNamespace}. \`extract\` writes it as ` +
+        `${resxDir}/${resourceClass}.cs and writes it again on every run, so no csproj change is needed in an ` +
+        `SDK-style project. Do not rely on PublicResXFileCodeGenerator: it is a Visual Studio design-time tool, ` +
+        `and \`dotnet build\` and CI never run it. An old-style (non-SDK) project must add ` +
+        `<Compile Include="${resxDir}\\${resourceClass}.cs" /> by hand. ` +
+        `Per-culture files (${resourceClass}.<culture>.resx) need no entry: the SDK builds satellite assemblies from them.`,
     },
     {
       file: '<app startup>',

@@ -91,7 +91,7 @@ function block1(inv) {
     );
     lines.push('');
     lines.push(
-      '> The mutating loop (extract → wire → translate → guard) is **not yet implemented** for WPF — this scan is the read-only inventory. The `wpf-resx` adapter is a declared stub; `localize`/`wire` will stand down honestly.',
+      '> The `wpf-resx` adapter runs the mutating loop: `extract` (with `--clr-namespace`) replaces display text with `{x:Static loc:Strings.Key}` references, merges the keys into `Strings.resx`, and writes the public `Strings` class those references need. Sites it cannot rewrite are staged, never guessed.',
     );
     lines.push('');
     return lines.join('\n');
@@ -229,7 +229,7 @@ function block5(inv) {
   }
   if (isWpf(inv)) {
     const lines = ['## 5. Gap + phased plan', ''];
-    lines.push('Arc: **extract → wire culture → translate → guard** — pending the `wpf-resx` adapter (not yet implemented; this brief is the read side).');
+    lines.push('Arc: **extract → wire culture → translate → guard**, run by the `wpf-resx` adapter.');
     lines.push('');
     lines.push(`- **Extract:** ${included.length} string site(s) across ${inv.componentsByDensity.length} XAML file(s) → \`.resx\` resources referenced from XAML, one fully-extracted file at a time.`);
     lines.push('- **Wire culture:** per-locale satellite \`.resx\` files + a `CultureInfo` selection point; the package manifest declares a language ONLY when the UI genuinely ships it.');
@@ -265,6 +265,9 @@ function block6(inv) {
   }
   if (isWpf(inv)) {
     const lines = ['## 6. Stack-specific gotchas', ''];
+    lines.push('- **Decide on a live language switch before the extract.** `{x:Static}` resolves once, when the XAML loads, so a language change applies on the next start. An app that must change language while it runs needs a markup extension over a source that raises change events, and moving to one later means a second sweep of every converted attribute. This writer emits `x:Static` only.');
+    lines.push('- **A XAML sweep is part of the job, not all of it.** On the app this writer was proven on, XAML held 480 of the 1,017 keys the finished app needed. The rest was text composed in C#: view-model properties, messages built at catch sites, formatters.');
+    lines.push('- **A static collection of resource values keeps the start-up language.** A `static readonly` dictionary filled with `Strings.Key` values is read once. Store the keys and call `Strings.Get(key)` when the text is shown.');
     lines.push('- **Declared languages must not outrun the UI.** A package manifest `<Resource Language>` entry is a Store-facing claim; adding one before the UI genuinely ships that language is a lie. Listing-language translation needs no code and no manifest change.');
     lines.push('- **Code-composed strings cannot be extracted from XAML.** Strings built in C# (result messages, status lines) need a key+data boundary so the view layer owns the sentence — audit where prose is composed before sweeping the markup.');
     lines.push('- **Bindings and markup extensions carry no copy** — but a `StringFormat` inside one can (`{Binding Count, StringFormat=…}`). This scanner excludes ALL markup-extension values; StringFormat copy inside bindings is a known blind spot to sweep by hand.');

@@ -35,11 +35,14 @@ function usage() {
     '            run the confidence-routed codemod over the inventory file set',
     '            (--stage-all forces every file to staging; --apply-staged <file>',
     '            promotes one staged rewrite to live source with backup)',
+    '            (a WPF inventory routes to the wpf-resx loop: x:Static + Strings.resx + the',
+    '            public Strings class; it needs --clr-namespace)',
     '            (a WinUI inventory routes to the winui-resw loop: x:Uid + Resources.resw;',
     '            flags --uid-policy automationId-first|generated, --manifest <path>;',
     '            defaults come from .vibe-lingual/config.json "winui" when a flag is absent)',
     '  wire <appRoot> [--locales a,b,c] [--source-locale en]',
-    '            emit the next-intl wiring plan (request, locale cookie, patches)',
+    '            print the wiring plan of the matched adapter as JSON (next-intl: request,',
+    '            locale cookie, patches; wpf-resx and winui-resw: their own files and notes)',
     '  parity <appRoot> --messages <dir> [--source-locale en]',
     '            verify recursive key-path catalog parity across locales',
     '  detect <appRoot>',
@@ -68,6 +71,11 @@ function usage() {
     '  --apply-staged <f>   promote ONE staged rewrite (live rel path) from the staged',
     '                       mirror to live source, backed up first. Reversible by batch.',
     '  --rollback <id>      restore a prior backup batch (ISO timestamp or batch id).',
+    '  --clr-namespace <ns> WPF only, REQUIRED: the namespace of the Strings class, which',
+    '                       xmlns:loc points at (e.g. My.App.Properties).',
+    '  --project-dir <rel>  WPF only: the app project folder under <appRoot> (default: the root).',
+    '  --resx-dir <rel>     WPF only: the catalog folder under the project (default: Properties).',
+    '  --locales a,b,c      WPF only: also seed Strings.<culture>.resx with every key.',
     '  --uid-policy <p>     WinUI only: automationId-first (default) or generated.',
     '  --manifest <path>    WinUI only: write the conversion manifest here (also in a dry run).',
     '  --only <path>        WinUI only, repeatable: convert only these inventory files',
@@ -414,8 +422,18 @@ function runExtract(argv) {
         `${res.entriesAdded} entrie(s) added (${res.totalEntries} total) → ${res.resxPath}, ` +
         `${res.staged.length} site(s) staged for hand conversion` +
         (res.batchId ? `, backup batch ${res.batchId}` : '') +
-        (res.localeFiles.length ? `, culture catalogs: ${res.localeFiles.join(', ')}` : ''),
+        (res.localeFiles.length ? `, culture catalogs: ${res.localeFiles.join(', ')}` : '') +
+        (res.accessor.action === 'skip' ? '' : `, accessor class ${res.accessor.action} → ${res.accessor.path}`),
     );
+    if (res.accessor.action === 'skip' && res.accessor.reason !== 'no-keys') {
+      console.error(`vibe-lingual extract (wpf): accessor class not written. ${res.accessor.note}`);
+    }
+    if (res.accessor.skippedKeys.length > 0) {
+      console.error(
+        `vibe-lingual extract (wpf): ${res.accessor.skippedKeys.length} catalog key(s) have no accessor member ` +
+          `(the name is not usable in C#): ${res.accessor.skippedKeys.map((k) => k.key).join(', ')}`,
+      );
+    }
     console.log(JSON.stringify(res, null, 2));
     return 0;
   }
@@ -473,7 +491,7 @@ function runWire(argv) {
   if (!resolved.adapter) {
     console.error(
       `vibe-lingual wire: no adapter for framework "${resolved.framework}" ` +
-        `(status: ${resolved.status}). Only next-intl (App Router) is implemented in v1.`,
+        `(status: ${resolved.status}). Implemented: next-intl (App Router), wpf-resx, winui-resw.`,
     );
     console.log(JSON.stringify(resolved, null, 2));
     return 1;

@@ -15,13 +15,62 @@
 //     options.locales       optional ['fr','de',…] — seed per-culture catalogs
 //     options.dryRun        plan + report, write NOTHING
 //
-// Returns { filesChanged, entriesAdded, staged, batchId, resxPath, report }.
+// The run also writes the public accessor class the XAML references,
+// <resxDir>/<ResourceClass>.cs (see accessor.mjs). Without it the project does not
+// compile under `dotnet build`. The writer replaces only an accessor it made: a
+// hand-written <ResourceClass>.cs or a Visual Studio <ResourceClass>.Designer.cs is
+// left alone and reported.
+//
+// Returns { filesChanged, entriesAdded, staged, batchId, resxPath, accessor, report }.
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { BackupBatch } from '../../backup.mjs';
 import { transformXamlSource } from './transform.mjs';
 import { emitResx, parseResx, mergeResxEntries, KeyRegistry } from './resx.mjs';
+import { emitAccessor, isGeneratedAccessor } from './accessor.mjs';
+
+// Decide what happens to the accessor class. No writes here.
+//   action 'write'      the file is missing or out of date, and it is ours to write
+//   action 'unchanged'  our file already matches the catalog keys
+//   action 'skip'       the writer must not or need not write it; `reason` says why
+function planAccessor(appRoot, { accessorRel, designerRel, keys, clrNamespace, resourceClass }) {
+  if (keys.length === 0) {
+    return { path: accessorRel, action: 'skip', reason: 'no-keys', note: 'The catalog has no keys, so no class is needed yet.', skippedKeys: [] };
+  }
+  if (existsSync(join(appRoot, designerRel))) {
+    return {
+      path: designerRel,
+      action: 'skip',
+      reason: 'designer-class-exists',
+      note:
+        `${designerRel} exists, so the writer left the class alone. That class must be public and must hold every key: ` +
+        `x:Static cannot read an internal class, and \`dotnet build\` does not run the Visual Studio generator that updates it.`,
+      skippedKeys: [],
+    };
+  }
+  const accessorAbs = join(appRoot, accessorRel);
+  const existing = existsSync(accessorAbs) ? readFileSync(accessorAbs, 'utf8') : null;
+  if (existing !== null && !isGeneratedAccessor(existing)) {
+    return {
+      path: accessorRel,
+      action: 'skip',
+      reason: 'hand-written-class',
+      note:
+        `${accessorRel} exists and vibe-lingual did not write it, so the writer left it alone. ` +
+        `It must declare a public static member for every key the XAML references.`,
+      skippedKeys: [],
+    };
+  }
+  const emitted = emitAccessor(keys, { clrNamespace, resourceClass });
+  return {
+    path: accessorRel,
+    action: existing === emitted.contents ? 'unchanged' : 'write',
+    contents: emitted.contents,
+    created: existing === null,
+    skippedKeys: emitted.skipped,
+  };
+}
 
 export function extractXaml(appRoot, inventory, options = {}) {
   const { clrNamespace } = options;
@@ -34,6 +83,8 @@ export function extractXaml(appRoot, inventory, options = {}) {
 
   const resxRel = join(projectDir, resxDir, `${resourceClass}.resx`).replace(/\\/g, '/');
   const resxAbs = join(appRoot, resxRel);
+  const accessorRel = join(projectDir, resxDir, `${resourceClass}.cs`).replace(/\\/g, '/');
+  const designerRel = join(projectDir, resxDir, `${resourceClass}.Designer.cs`).replace(/\\/g, '/');
 
   // Idempotency across runs: seed the registry + merge base from the existing catalog.
   const existingEntries = existsSync(resxAbs) ? parseResx(readFileSync(resxAbs, 'utf8')) : [];
@@ -116,6 +167,30 @@ export function extractXaml(appRoot, inventory, options = {}) {
     }
   }
 
+  // The accessor follows the catalog, so it is planned from the merged key set. It is
+  // written when it is missing or out of date, also on a run that changed no XAML:
+  // a project whose accessor was deleted gets it back.
+  const plan = planAccessor(appRoot, {
+    accessorRel,
+    designerRel,
+    keys: merged.entries.map((e) => e.key),
+    clrNamespace,
+    resourceClass,
+  });
+  if (!dryRun && plan.action === 'write') {
+    const accessorAbs = join(appRoot, accessorRel);
+    if (plan.created) batch.recordCreatedCatalog(accessorRel);
+    else batch.backupFile(accessorRel);
+    mkdirSync(dirname(accessorAbs), { recursive: true });
+    writeFileSync(accessorAbs, plan.contents, 'utf8');
+  }
+  const accessor = {
+    path: plan.path,
+    action: dryRun && plan.action === 'write' ? 'would-write' : plan.action === 'write' ? 'written' : plan.action,
+    ...(plan.reason ? { reason: plan.reason, note: plan.note } : {}),
+    skippedKeys: plan.skippedKeys,
+  };
+
   const manifest = dryRun ? null : batch.commit({ tool: 'wpf-resx extract' });
 
   return {
@@ -126,6 +201,7 @@ export function extractXaml(appRoot, inventory, options = {}) {
     staged,
     batchId: manifest ? batch.batchId : null,
     resxPath: resxRel,
+    accessor,
     localeFiles,
     report: perFile,
   };

@@ -12,6 +12,7 @@ import { resolveAdapter } from '../engine/adapters/index.mjs';
 import { wpfResxAdapter } from '../engine/adapters/wpf-resx/index.mjs';
 import { transformXamlSource } from '../engine/adapters/wpf-resx/transform.mjs';
 import { emitResx, parseResx, mergeResxEntries, KeyRegistry } from '../engine/adapters/wpf-resx/resx.mjs';
+import { brief } from '../engine/brief.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WPF_APP = join(here, 'fixtures', 'wpf-app');
@@ -128,7 +129,10 @@ describe('wpf-resx — wire, parity, guard emitters', () => {
       'Properties/Strings.resx',
       'Properties/CultureBootstrap.cs.snippet',
     ]);
-    expect(plan.patches.map((p) => p.kind)).toEqual(['resx-public-codegen', 'culture-bootstrap']);
+    expect(plan.patches.map((p) => p.kind)).toEqual(['accessor-class', 'culture-bootstrap']);
+    // The plan must not send a user to the Visual Studio generator as the fix: it never runs in CI.
+    expect(plan.patches[0].description).toMatch(/Do not rely on PublicResXFileCodeGenerator/);
+    expect(plan.patches[0].description).toContain('Properties/Strings.cs');
     expect(plan.notes.join('\n')).toMatch(/manifest declares a language ONLY/);
     expect(plan.notes.join('\n')).toContain('Strings.fr.resx');
   });
@@ -209,5 +213,26 @@ describe('wpf-resx — registry + extract loop', () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('brief on a WPF inventory', () => {
+  // The brief said "not yet implemented" and "declared stub" for three months after
+  // the writer shipped. It is the first thing a WPF user reads.
+  const md = brief(scan(WPF_APP, detect(WPF_APP)), { date: '2026-12-17' });
+
+  test('names the wpf-resx writer as real, with the flag it needs', () => {
+    expect(md).toContain('WPF (.NET desktop)');
+    expect(md).toContain('`wpf-resx` adapter runs the mutating loop');
+    expect(md).toContain('--clr-namespace');
+    expect(md).not.toMatch(/not yet implemented/i);
+    expect(md).not.toContain('declared stub');
+    expect(md).not.toContain('Router type');
+  });
+
+  test('states the limits a real app paid for', () => {
+    expect(md).toContain('Decide on a live language switch before the extract');
+    expect(md).toContain('480 of the 1,017 keys');
+    expect(md).toContain('keeps the start-up language');
   });
 });
