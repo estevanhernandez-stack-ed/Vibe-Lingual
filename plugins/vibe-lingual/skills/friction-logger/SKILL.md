@@ -30,7 +30,7 @@ File path: `~/.claude/plugins/data/vibe-lingual/friction.jsonl`. Append-only.
 
 | Trigger | Source | Confidence | Meaning |
 |---|---|---|---|
-| `no-recognized-stack` | scan | high | No `package.json` at the resolved root. |
+| `no-recognized-stack` | scan | high | No `package.json` and no `.csproj` at the resolved root. |
 | `inventory-schema-violation` | scan / audit | high | Emitted/read JSON doesn't validate. |
 | `scan-mutated-source` | scan | high | A source file changed during a read-only scan. P0. |
 | `structural-intl-density-high` | scan | medium | Unusually high share of date-intl flagged structural — possible over-exclusion. |
@@ -43,6 +43,8 @@ File path: `~/.claude/plugins/data/vibe-lingual/friction.jsonl`. Append-only.
 | `auto-write-rolled-back` | localize | high | The user rolled back an auto-applied batch. Tune the auto-write bar. |
 | `staged-rewrite-rejected` | localize | medium | A staged rewrite was rejected instead of promoted. Tune confidence routing. |
 | `app-test-suite-red-after-extract` | localize | high | The app's own tests went red after extraction (likely a missing provider wrapper). P0. |
+| `xaml-build-failed-after-extract` | localize | high | `dotnet build` failed after a WPF or WinUI extract. P0. |
+| `wpf-live-switch-wanted` | localize | high | The user needs a language switch with no restart, which the WPF writer's x:Static output cannot give. |
 | `catalog-merge-conflict` | localize | high | A catalog could not be merged cleanly. |
 
 ## Rules (when implemented)
